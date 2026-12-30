@@ -303,9 +303,12 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
             ReportHits(view, ordinal, rawStart, rawEnd, clamp, hits, reported, matches);
     }
 
-    /// <summary>The matches of one decoded view, each mapped back to its raw span and reported once.</summary>
+    /// <summary>
+    /// The matches of one decoded view, each mapped back to its raw span and reported once. <paramref name="known"/>: another
+    /// reading of the same units, already reported; a match on the same text there is left out.
+    /// </summary>
     private void ReportHits(ReadOnlySpan<char> view, int ordinal, int[] rawStart, int[] rawEnd, bool clamp, List<StreamMatch> hits,
-        HashSet<(int Start, int Length, string Label)> reported, ICollection<StreamMatch> matches)
+        HashSet<(int Start, int Length, string Label)> reported, ICollection<StreamMatch> matches, ReadOnlySpan<char> known = default)
     {
         hits.Clear();
         _copy.FindMatches(view, hits, ordinal);
@@ -314,6 +317,8 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         {
             var last = hit.Start + hit.Length - 1;
             if (hit.Length < 1 || hit.Start < 0 || last >= view.Length)
+                continue;
+            if (!known.IsEmpty && view.Slice(hit.Start, hit.Length).SequenceEqual(known.Slice(hit.Start, hit.Length)))
                 continue;
             var start = rawStart[hit.Start];
             if (start < 0)
@@ -425,20 +430,28 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
     private void FindUrlEncoded(ReadOnlySpan<char> text, int[] rawStart, int[] rawEnd, bool clamp, List<StreamMatch> hits,
         HashSet<(int Start, int Length, string Label)> reported, ICollection<StreamMatch> matches, bool again = false)
     {
-        foreach (var plus in (ReadOnlySpan<bool>)[false, true])
+        using var plain = new PooledView(text.Length);
+        var (encoded, plus) = (HoldsUrlEncoding(text, plus: false), HoldsUrlEncoding(text, plus: true));
+        var view = text;
+        if (encoded)
         {
-            if (!HoldsUrlEncoding(text, plus))
-                continue;
-            using var decoded = new PooledView(text.Length);
-            var view = decoded.Text.AsSpan(0, UrlView.Decode(text, plus, decoded.Text, decoded.Start, decoded.End, out _));
-            if (plus && _whiteSpaceGate && !MayHold(view))
-                continue; // it adds only spaces to the other reading
-            decoded.MapThrough(rawStart, rawEnd, view.Length);
-            ReportHits(view, UrlOrdinal, decoded.Start, decoded.End, clamp, hits, reported, matches);
-            // What is encoded twice holds no + of its own: one reading of it is enough.
-            if (!again && !plus)
-                FindUrlEncoded(view, decoded.Start, decoded.End, clamp, hits, reported, matches, again: true);
+            view = plain.Text.AsSpan(0, UrlView.Decode(text, plusIsSpace: false, plain.Text, plain.Start, plain.End, out _));
+            plain.MapThrough(rawStart, rawEnd, view.Length);
+            ReportHits(view, UrlOrdinal, plain.Start, plain.End, clamp, hits, reported, matches);
         }
+        if (plus)
+        {
+            using var spaced = new PooledView(text.Length);
+            var other = spaced.Text.AsSpan(0, UrlView.Decode(text, plusIsSpace: true, spaced.Text, spaced.Start, spaced.End, out _));
+            if (!_whiteSpaceGate || MayHold(other)) // it differs from the reading above by spaces only, one for one
+            {
+                spaced.MapThrough(rawStart, rawEnd, other.Length);
+                ReportHits(other, UrlOrdinal, spaced.Start, spaced.End, clamp, hits, reported, matches, known: view);
+            }
+        }
+        // What is encoded twice holds no + of its own: one reading of it is enough.
+        if (encoded && !again)
+            FindUrlEncoded(view, plain.Start, plain.End, clamp, hits, reported, matches, again: true);
     }
 
     /// <summary>#690: where a value that is URL-encoded may have begun that <paramref name="text"/> doesn't hold whole, as an index into it.</summary>

@@ -397,8 +397,8 @@ Limits:
   record from a single-line one by its fingerprints, and holding back every read's trailing
   whitespace for that would hold every line end. Such a value can only be stored with
   `sudo tswap add` (`ingest` trims trailing whitespace), which warns when a value ends in
-  whitespace or is only whitespace. In `run` (brief T80, #686) such a value is not found where only folding or a YAML
-  block's indentation would make it out of other white space (`a`, a line break and a tab, then `b`, read as one space):
+  whitespace or is only whitespace. In `run` (brief T80, #686) such a value is not found where only folding, a YAML
+  block's indentation or a `+` read as a space would make it out of other white space (`a`, a line break and a tab, then `b`, read as one space):
   those readings run only when the output may hold a value with other characters too.
 - **Short values are matched as whole words only** (brief T30, #314). A value version shorter than 8
   characters (UTF-16 code units, `Validation.ShortValueLength`) is masked, in every form of it (plain,
