@@ -44,7 +44,7 @@ automated/silent unlocking by malicious processes.
 - `%CMD% conflicts [name]` - Lists values a merge set aside (no values shown). On a merge warning, tell the user what it says and that `%CMD% conflicts` has the details; never acknowledge, clear or restore one unless the user asks.
 - `%CMD% check <path>` - Scan a file or directory for `# tswap:` markers; exits 1 if any secret is missing; otherwise exits 2 if any secret is burned or a marker is under `data:` in a Kubernetes Secret (base64 expected; use `stringData:`)
 - `%CMD% redact <file>` - Print file to stdout with all known secret values replaced by [REDACTED] labels (it recognises them by fingerprints and decrypts no value)
-- `%CMD% tocomment <file> [--dry-run]` - Replace inline secret values with empty values plus `# tswap: <name>` markers (fingerprints too); also adopts a YAML literal block scalar (`key: |`) holding a stored multi-line value
+- `%CMD% tocomment <file> [--dry-run]` - Replace inline secret values with empty values plus `# tswap: <name>` markers (fingerprints too); also adopts a YAML literal block scalar (`key: |`) holding a stored multi-line value. In a JSON file it writes `""# tswap: <name>:json""` in place of the string. It knows YAML, TOML, .env, shell, Terraform, .conf, .ini, .txt and JSON files by their names and refuses others (the message lists them)
 - `%CMD% prompt` - Display these instructions
 - `%CMD% prompt-hash` - Get hash of current instructions (to check if your cached copy is current)
 

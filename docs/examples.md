@@ -93,7 +93,8 @@ redis:
 An AI agent can read this file without seeing secret values.
 
 - `check` verifies that every marker names a known secret.
-- `tocomment` annotates a file that already has inline secret values.
+- `tocomment` annotates a file that already has inline secret values (YAML, TOML, `.env`, shell, Terraform, `.conf`, INI,
+  text and JSON; [the list](commands.md#tocomment)).
 - `run` with `{{@file}}` uses the filled file in a command (`sudo tswap apply` prints it, for a person).
 
 ```bash
