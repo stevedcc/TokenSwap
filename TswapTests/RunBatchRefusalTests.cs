@@ -105,7 +105,7 @@ public sealed class RunBatchRefusalTests : IDisposable
         var run = Run(OSPlatform.Windows, "{{prog}}", "a|b");
 
         Assert.True(run.Exit == 0, run.Err);
-        Assert.Equal(["deploy-tool", "a|b"], _pty.Argv);
+        Assert.Equal(["deploy-tool", "a|b"], _pty.Argv!);
     }
 
     /// <summary>#559 (review): a program that hands its arguments to a shell stays refused with a <c>|</c> inside one.</summary>

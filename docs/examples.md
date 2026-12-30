@@ -148,7 +148,7 @@ This works in bash, cmd and PowerShell (in PowerShell quote the token: `-f '{{@v
 copier, shell or interpreter (`cat`, `cp`, `base64`, `sh`, `python`, … as any word of the command)
 when it has a file token: the file is data for a tool, never a program. `helm install app ./chart
 -f {{@values.yaml}}` is fine, because `install` is refused only as the program itself (also behind a wrapper, or as
-the command of `find -exec`, `-execdir`, `-ok` or `-okdir`). The limits
+the command of `find -exec`, `-execdir`, `-ok` or `-okdir`); so are a lower-case `r` and `coffee`. The limits
 are in [Files with secrets](security-model.md#files-with-secrets-run-with-file).
 
 **Note:** the `# tswap: <secret-name>` comments remain in the filled copy, so secret *names*

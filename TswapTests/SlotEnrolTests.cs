@@ -216,7 +216,7 @@ public class SlotEnrolTests : IDisposable
         using (SimulatedHardwareService.ObserveCalls((backend, call) => calls.Add($"{backend}:{call}")))
             run = EnrolOnTerminal($"{Password}\n\n{Password}\n{repeat}\n", "--tpm", "--password", "--vault-dir", _host.VaultDir!);
 
-        Assert.True(run.Exit == 0 == enrols, run.Err + run.Out);
+        Assert.Equal((enrols, run.Err + run.Out), (run.Exit == 0, run.Err + run.Out));
         Assert.Contains("Repeat the vault password: ", run.Err);
         if (enrols)
         {
@@ -617,6 +617,7 @@ public class SlotEnrolTests : IDisposable
         new[] { "slot", "enrol", "--via", "" },
         new[] { "slot", "enrol", "--via", Via, "--remote-tswap", "tswap; rm" },
         new[] { "slot", "enrol", "--via", Via, "--remote-tswap", "-x" },
+        new[] { "slot", "enrol", "--via", Via, "--remote-tswap", "tswap\n" }, // the host's shell would end the command there
         new[] { "slot", "enrol", "--via", Via, "--bogus" },
         new[] { "slot", "enrol", "--via", Via, "extra" },
         new[] { "slot", "enrol", "--via", Via, "--via", Via },
