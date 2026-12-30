@@ -298,7 +298,7 @@ public static class Validation
     /// and as the command <c>find -exec</c> runs;
     /// and any word (the basename of each argument as typed, a file token counting as its
     /// file's basename) that is a printer, encoder or copier, in the existing blocklist, or a shell or
-    /// interpreter (sed included; a lower-case <c>r</c> only as the program, #491). Null when allowed.
+    /// interpreter (sed included; a lower-case <c>r</c> or <c>coffee</c> only as the program, #491). Null when allowed.
     /// </summary>
     public static BlockedInvocation? GetFileTokenRefusal(IReadOnlyList<string> argv)
     {
@@ -326,8 +326,8 @@ public static class Validation
                     return new(word, $"'{word}' prints, encodes or copies files, which would expose the filled copy of a {{{{@file}}}} token. " +
                         FileTokenWayOut(word));
                 // #491: 'r' is a common argument ('helm upgrade r ./chart'), so, like 'install', it counts only as the program.
-                // 'R', the name of R's own binary, counts anywhere.
-                if (word == "r" && !programs.ContainsKey(i))
+                // 'R', the name of R's own binary, counts anywhere. 'coffee' is an ordinary word too.
+                if (word is "r" or "coffee" && !programs.ContainsKey(i))
                     continue;
                 if (IsInterpreter(word) || word.Equals("sed", StringComparison.OrdinalIgnoreCase))
                     return new(word, $"'{word}' is a shell or interpreter, which can print the filled copy of a {{{{@file}}}} token past redaction. " +
@@ -799,6 +799,8 @@ public static class Validation
     //               attached-value forms such as --inspect=).
     //   ConditionalValued: letters whose separate value is taken only when it is one of the listed values (julia's
     //               -O and -g); an attached value is always theirs.
+    // #491:
+    //   KnownShort: when set, the short letters without a value that are known; a letter in no list is refused.
     private sealed record InterpreterSyntax(string Inline, string[] InlineLong, string Valued,
         string[] ValuedLong, string? EndsOptions = null, bool Plus = false, string AttachedOnly = "",
         string ScriptOption = "")
@@ -811,6 +813,7 @@ public static class Validation
         public string InputValued { get; init; } = "";
         public string[] KnownLongPrefixes { get; init; } = [];
         public IReadOnlyDictionary<char, string[]> ConditionalValued { get; init; } = new Dictionary<char, string[]>();
+        public string? KnownShort { get; init; }
     }
 
     // Brief T69 Task 3: one syntax per shell, from each shell's own parser.
@@ -1142,6 +1145,75 @@ public static class Validation
     private static readonly InterpreterSyntax TclSyntax = new("", [], "", []);
     private static readonly InterpreterSyntax JshellSyntax = new("", [], "", []);
 
+    // #491: the interpreters below allow only the options listed; the rest print or compile the code, run it for every line of
+    // input, or have no use with a secret.
+
+    // irb (ruby/irb 44c2b15bdd1a lib/irb/init.rb): a console, which prints what every expression gives, also with a file: refused.
+    private static readonly InterpreterSyntax IrbSyntax = new("", [], "", []);
+
+    // LuaJIT 2c110b7769ba src/luajit.c, collectargs and runargs: -i reads stdin after the script, -b lists or saves bytecode
+    // (-be code), -j loads a module unless its value is a jit.* function (LuaJitCommandRefusal), -O's value is attached.
+    private static readonly InterpreterSyntax LuaJitSyntax = new("eib", [], "lj", [], AttachedOnly: "O") { KnownShort = "vE", ClosedLong = true };
+
+    // Raku: rakudo/rakudo ef04d4a16936 src/main.nqp and src/Raku/Compiler.nqp, Raku/nqp 7ba0e0cddff2 src/HLL/CommandLine.nqp
+    // (a cluster's valued letter takes the rest or the next word; --e is -e). -M is RakuModuleRefusal's.
+    private static readonly InterpreterSyntax RakuSyntax = new("e", ["--e"], "IM", ["--encoding"])
+    {
+        InputValued = "I",
+        KnownShort = "cvVh",
+        KnownLong = ["--ll-exception", "--stagestats", "--full-cleanup", "--version", "--help"],
+        ClosedLong = true,
+    };
+
+    // apache/groovy 632f6a26b66b GroovyMain.java, read by picocli (a letter's value is attached, also after '=', or the next
+    // word); its options of more than one letter after one dash are in CheckInterpreter. -i, -l and -a take a value or none.
+    private static readonly InterpreterSyntax GroovySyntax = new("e", [], "Dcb",
+        ["--classpath", "--define", "--disableopt", "--encoding", "--configscript", "--basescript"])
+    {
+        InputValuedLong = ["--configscript"],
+        KnownShort = "dhv",
+        KnownLong = ["--debug", "--parameters", "--enable-preview", "--help", "--version", "--compile-static", "--type-checked"],
+        ClosedLong = true,
+    };
+
+    // CoffeeScript 8d32c713c590 src/command.coffee (SWITCHES) and 4e57ca6833bf src/optparse.coffee (no '=' form, no
+    // abbreviations). --nodejs gives node options of its own: inline.
+    private static readonly InterpreterSyntax CoffeeSyntax = new("eis", ["--eval", "--interactive", "--stdio", "--nodejs"], "r", ["--require"])
+    {
+        InputValued = "r",
+        InputValuedLong = ["--require"],
+        KnownShort = "bltvh",
+        KnownLong = ["--bare", "--literate", "--transpile", "--no-header", "--version", "--help"],
+        ClosedLong = true,
+    };
+
+    // TypeStrong/ts-node 7ff608d1a0f7 src/bin.ts, parseArgv (the arg package: exact names, '=' or the next word). The
+    // compiler, the transpiler and the project file name code or settings.
+    private static readonly InterpreterSyntax TsNodeSyntax = new("eip", ["--eval", "--interactive", "--print"], "rIPCDO",
+        ["--require", "--cwd", "--dir", "--compiler", "--compilerOptions", "--compiler-options", "--project", "--ignoreDiagnostics",
+            "--ignore-diagnostics", "--ignore", "--transpiler", "--scopeDir", "--scope-dir", "--experimentalSpecifierResolution",
+            "--experimental-specifier-resolution"])
+    {
+        InputValued = "rPC",
+        InputValuedLong = ["--require", "--project", "--compiler", "--transpiler"],
+        KnownShort = "hsvTH",
+        KnownLong = ["--help", "--cwdMode", "--cwd-mode", "--scriptMode", "--script-mode", "--version", "--showConfig", "--show-config",
+            "--esm", "--files", "--transpileOnly", "--transpile-only", "--swc", "--typeCheck", "--type-check", "--compilerHost",
+            "--compiler-host", "--pretty", "--skipProject", "--skip-project", "--skipIgnore", "--skip-ignore", "--preferTsExts",
+            "--prefer-ts-exts", "--logError", "--log-error", "--emit", "--scope", "--noExperimentalReplAwait",
+            "--no-experimental-repl-await"],
+        ClosedLong = true,
+    };
+
+    // privatenumber/tsx 2c4b2eb22c62 src/cli.ts and src/watch/index.ts: node's options, with these of its own; everything it
+    // doesn't take goes to node. A first word watch is its subcommand (CheckInterpreter).
+    private static readonly InterpreterSyntax TsxSyntax = NodeSyntax with
+    {
+        ValuedLong = [.. NodeValued, "--tsconfig", "--include", "--exclude", "--ignore"],
+        InputValuedLong = [.. NodeCodeOrSettings, "--tsconfig"],
+        KnownLong = [.. NodeFlags, "--no-cache", "--noCache", "--clear-screen", "--clearScreen", "--no-clear-screen"],
+    };
+
     private static readonly Dictionary<string, InterpreterSyntax> Interpreters = new(StringComparer.OrdinalIgnoreCase)
     {
         ["sh"] = BashSyntax, ["bash"] = BashSyntax, ["zsh"] = ZshSyntax, ["dash"] = DashSyntax,
@@ -1168,6 +1240,14 @@ public static class Validation
         ["tclsh"] = TclSyntax,
         ["wish"] = TclSyntax,
         ["jshell"] = JshellSyntax,
+        ["irb"] = IrbSyntax,
+        ["luajit"] = LuaJitSyntax,
+        ["raku"] = RakuSyntax, ["rakudo"] = RakuSyntax, ["perl6"] = RakuSyntax,
+        ["groovy"] = GroovySyntax,
+        ["coffee"] = CoffeeSyntax,
+        ["ts-node"] = TsNodeSyntax, ["ts-node-script"] = TsNodeSyntax, ["ts-script"] = TsNodeSyntax, ["ts-node-cwd"] = TsNodeSyntax,
+        ["ts-node-esm"] = TsNodeSyntax, ["ts-node-transpile-only"] = TsNodeSyntax,
+        ["tsx"] = TsxSyntax,
     };
 
 
@@ -2786,12 +2866,16 @@ public static class Validation
         // Brief T69 Task 4: programs read by their own rules.
         if (ReferenceEquals(syntax, JshellSyntax))
             return new(program, $"'{program}' reads code from stdin after its load files, which can transform and print secrets past redaction. {WayOut}");
+        if (ReferenceEquals(syntax, IrbSyntax))
+            return new(program, $"'{program}' is a console: it prints what each expression gives, which can transform and print secrets past redaction. Run the script with ruby.");
         if (ReferenceEquals(syntax, TclSyntax))
             return CheckTcl(program, args);
         if (ReferenceEquals(syntax, RSyntax))
             return CheckR(program, args);
         var php = ReferenceEquals(syntax, PhpSyntax);
-        var node = ReferenceEquals(syntax, NodeSyntax);
+        var tsx = ReferenceEquals(syntax, TsxSyntax);
+        var node = tsx || ReferenceEquals(syntax, NodeSyntax);
+        var groovy = ReferenceEquals(syntax, GroovySyntax);
         var bun = ReferenceEquals(syntax, BunSyntax);
         var rscript = ReferenceEquals(syntax, RscriptSyntax);
         var python = ReferenceEquals(syntax, PythonSyntax);
@@ -2815,6 +2899,14 @@ public static class Validation
             }
             if (IsInputPath(arg))
                 return new(program, $"'{program} {arg}' reads code from stdin or the terminal, which can transform and print secrets past redaction. {WayOut}");
+            // #491: groovy's options of more than one letter after one dash. picocli finds these before it reads letters.
+            if (groovy && arg is "-cp" or "-classpath")
+            {
+                i++;
+                continue;
+            }
+            if (groovy && (arg is "-pa" or "-pr" || arg.StartsWith("-cp=", StringComparison.Ordinal) || arg.StartsWith("-classpath=", StringComparison.Ordinal)))
+                continue;
             if (arg.StartsWith("--", StringComparison.Ordinal))
             {
                 var name = arg.Split('=', 2)[0];
@@ -2834,6 +2926,8 @@ public static class Validation
                     return codeFile;
                 if (php && name == "--define" && value is not null && PhpDefineRefusal(program, value) is { } define)
                     return define;
+                if (groovy && name == "--define" && value is not null && GroovyDefineRefusal(program, value) is { } property)
+                    return property;
                 if (php && name is "--file" or "--process-file" && value is not null)
                     scriptOption = true;
                 if ((php && name == "--server" || node && name == "--run") && value is not null)
@@ -2932,6 +3026,11 @@ public static class Validation
                             return config;
                         break;
                     }
+                    // #491: a placeholder's letters are judged after substitution.
+                    if (letter == '{')
+                        break;
+                    if (syntax.KnownShort is { } known && !known.Contains(letter))
+                        return new(program, $"'{program} {Printable(arg)}': tswap doesn't know '-{Printable(letter.ToString())}', or doesn't allow it, since it may run or print code. {WayOut}");
                 }
                 i += taken;
                 continue;
@@ -2949,6 +3048,12 @@ public static class Validation
                     continue;
                 }
             }
+            if (tsx && i == 0 && arg == "watch")
+                continue;
+            // #491: groovy runs a URL (GroovyMain.java URI_PATTERN; a drive letter is no scheme), and picocli reads the words of an
+            // @file in its place.
+            if (groovy && (arg.IndexOf(':') > 1 || arg.StartsWith('@')))
+                return new(program, $"'{program} {Printable(arg)}' names code the check can't read, which can transform and print secrets past redaction. {WayOut}");
             // Brief T69 Task 4: node --entry-url makes the script word a URL (cli.md:1339).
             if (node && entryUrl)
                 return CodeFileRefusal(program, "--entry-url", arg);
@@ -2965,7 +3070,7 @@ public static class Validation
     private static bool IsKnownLong(InterpreterSyntax syntax, string arg, string name) =>
         syntax.KnownLong.Contains(name, StringComparer.Ordinal)
         || syntax.KnownLongPrefixes.Any(prefix => arg.StartsWith(prefix, StringComparison.Ordinal))
-        || (ReferenceEquals(syntax, NodeSyntax) && name.StartsWith("--no-", StringComparison.Ordinal)
+        || ((ReferenceEquals(syntax, NodeSyntax) || ReferenceEquals(syntax, TsxSyntax)) && name.StartsWith("--no-", StringComparison.Ordinal)
             && syntax.KnownLong.Contains("--" + name["--no-".Length..], StringComparer.Ordinal));
 
     // Brief T69 Task 4: the checks on a valued letter's value: the code-file allow-list (InputValued), php's -d, perl's
@@ -2980,8 +3085,31 @@ public static class Validation
             return PerlModuleRefusal(program, shown, value);
         if (ReferenceEquals(syntax, PythonSyntax) && letter == 'X')
             return PythonPresiteRefusal(program, value);
+        if (ReferenceEquals(syntax, LuaJitSyntax) && letter == 'j')
+            return LuaJitCommandRefusal(program, shown, value);
+        if (ReferenceEquals(syntax, RakuSyntax) && letter == 'M')
+            return RakuModuleRefusal(program, shown, value);
+        if (ReferenceEquals(syntax, GroovySyntax) && letter == 'D')
+            return GroovyDefineRefusal(program, value.StartsWith('=') ? value[1..] : value);
         return null;
     }
+
+    // #491: -j on, off and flush are functions of LuaJIT's own; any other name loads the module jit.NAME, and the ones it
+    // comes with print the program's strings (dump, bc).
+    private static BlockedInvocation? LuaJitCommandRefusal(string program, string shown, string value) =>
+        value is "on" or "off" or "flush" || value.StartsWith('{') ? null : new(program, InlineReason(program, Printable(shown)));
+
+    private static readonly Regex RakuModuleValue = new(@"^[A-Za-z0-9_:-]*\z", RegexOptions.CultureInvariant);
+
+    // #491: raku -M's value is compiled as a use statement: a name only, up to a placeholder.
+    private static BlockedInvocation? RakuModuleRefusal(string program, string shown, string value) =>
+        RakuModuleValue.IsMatch(value.IndexOf('{') is var brace and >= 0 ? value[..brace] : value) ? null : new(program, InlineReason(program, Printable(shown)));
+
+    // #491: groovy reads settings of its own from system properties (groovy.starter.configscripts names scripts to run).
+    private static BlockedInvocation? GroovyDefineRefusal(string program, string value) =>
+        value.StartsWith("groovy", StringComparison.OrdinalIgnoreCase)
+            ? new(program, $"'{program} -D {Printable(value.Split('=', 2)[0])}' changes how groovy runs code, which tswap doesn't allow from the command line. {WayOut}")
+            : null;
 
     private static readonly Regex CodeFilePath = new(@"^[A-Za-z0-9._/-]+\z", RegexOptions.CultureInvariant);
     private static readonly Regex CodeFileDrivePath = new(@"^[A-Za-z]:[\\/][A-Za-z0-9._\\/-]*\z", RegexOptions.CultureInvariant);
