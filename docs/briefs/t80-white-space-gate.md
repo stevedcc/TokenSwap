@@ -51,6 +51,57 @@ the stored value has white space, which masking alone doesn't say. The stripped 
 3. No existing test is changed, weakened or removed.
 4. The gate is off when it can't be exact (below). When in doubt, the present path.
 
+## Revision after item 2 (2026-12-30): the gate only in front of the folded and block readings
+
+**What was measured.** In the scanner the gate costs more than it saves: with 200 values and 10 of several lines 0.87 times gate-off for a log with CR LF, 0.44 without line
+breaks (`8b906d82`). `ScanFree` tries only the starts whose window holds exactly the entry's count of white space; the gate has no such count and tries every start for every length.
+The readings that cost most are elsewhere: `RunOutputMatcher` reads indented output again for every fold and every indentation (10 values, a YAML text 3 deep: 3.9 M characters per second; 32 deep: 1.2).
+One gate search there stands in for all of them.
+
+**Order now: item 4, item 5, item 1R, item 3R.** Items 4 and 5 are as written below. Items 1 and 3 are replaced by 1R and 3R; what they say of exactness, of the state's buffers and of the tests still holds where it isn't changed here.
+
+### Item 1R: the gate answers one question, on demand, and keeps nothing
+
+- **The scanner's `Scan` and its state are as on `develop` again**: `ScanFree` and the views run ungated. Take out what `e1385b48` added to them: the regions, `GatedReadings`, `GateMatches`, the stripped buffers in `ScanState`, `ReadingsRan`, and the public `Build(…, whiteSpaceGate)`. `Scan`'s time on every row
+  of `ScannerThroughputTests` is within 5 per cent of `develop`'s, measured as T79's item 2 says.
+- **New, public (`TswapCli` needs both): `WhiteSpaceGate MayHold(ReadOnlySpan<char> stripped, ref ulong[] prefix)`** (the caller's buffer for the prefix hashes; the scanner grows it, the old one zeroed) on the scanner, `No`, `Match` or `Always`. `Always`: the scanner has free entries but no gate (an unknown kind). `No` without a search: no free entries. Else it computes the prefix hashes of `stripped` and searches **all of it** for the gate's (length, hash), and stops at the first match.
+- **Nothing is carried from window to window**: no positions, no hashes, no answer. The window is a few times a chunk at most, one search replaces dozens of readings, and a carried state that is wrong once prints a secret. If the goal below is missed because of this, stop and report; don't add carrying.
+- The stripped text is made by the caller (item 3R), once per window, for both scanners and the forms. The prefix hashes go into a buffer of the caller's thread context, reused, and zeroed as T79's item 4 says (they are derived from the output and the key).
+- The search is `TryStarts`' loop: four starts at a time where AVX2 is there, with the same scalar fallback (tests run both). A reviewer's prototype reached 2.1 to 3.6 times with it on YAML 3 and 8 deep, and missed the goal (1.3) with the scalar loop alone. The bitset, the check against the dictionary and the powers are as in item 1.
+
+**Tests.** The answer against a reference that looks with `IndexOf` for the stripped text of every spelling of every value with white space (and says `Always` where a set has an unknown kind), over the generator of `RandomGateCases`, whole texts and random windows of them: never `No` where the reference finds one, and `Match` without one only for a rolling-hash collision (none expected in the seeds). Of the tests of `e1385b48` and `8b906d82`,
+`RandomGateCases` and the `GateRow`s stay as tests of `Scan` (without their `gate` parameter), the zeroing tests move to the new buffers, and the counts of readings and `Throughput_GateOffAndOn` go: they are this branch's own, so rule 3 doesn't hold for them.
+**Break-it-once:** (a) the search leaves out the last start; (b) the longest length left out; (c) `No` with an unknown kind; (d) the NFD spelling's partner left out.
+
+### Item 3R: the gate in `RunOutputMatcher`
+
+Item 3 as written, with these changes:
+
+- **Gate off for tests and measurements** is an internal seam of `RunOutputMatcher.For`: such a matcher never asks and always builds the readings. `Build(…, whiteSpaceGate)` and `FingerprintStreamMatcher.For(…, gate)` go.
+- A window that holds `''` is opened without asking. `FindMatches` zeroes the stripped buffer and its hashes when it throws (the test: `BreakRunMessage` thrown by a reading after the gate opened).
+- **Asked only when a folded or block reading is about to be built**: in `FindFolded` after its present early return, and in `FindInBlocks` after its own. Strip and ask at most once per `FindMatches` call; the answer is a local of that call. A log without indented breaks never asks and costs what it costs today.
+- The **raw window** is stripped, into a buffer of the thread's context (reused, zeroed). What item 3 says of "the window scanned last", of another text and of a window not scanned to the end falls away: the answer is always for the text just stripped.
+- `FingerprintStreamMatcher` offers `MayHold(stripped)`: either of its scanners' `Match` or `Always`, or a short form with white space whose stripped text is in `stripped`; `PlaintextFormsMatcher` the same for its forms.
+- The gate decides for the **window** only. A block reading is of `head + window`, but a hit that begins in the head isn't reported, so the window alone decides.
+- **Why "no" is exact here**: a reported hit begins in the window and is made of window characters with only CR, LF, space and tab dropped or changed, and every run of white space leaves at least one white-space character in a view. So a hit without white space stands in the raw window as it is (the raw matcher's), and one with white space has its stripped partner in one piece in the stripped window.
+- **Values of white space only** stay as item 3 decides. `_hasWhitespaceOnly` is no way out: `Classes.WhitespaceOnly` is set for the plain entry of every value on one line, since the two look the same.
+- The answer "no" skips the readings of `FindFolded` and `FindInBlocks` for that window, and nothing else.
+- Break-it-once: (a) to (c) of item 3; (d) is replaced by: the window is stripped of the wrong four characters (tab left in).
+- Everything on short and long forms, on values of white space only and on doubled quotes is as in item 3.
+
+**Tests besides item 3's:** an internal counter shows how often the gate was asked: 0 times for a log without indented breaks (CR LF, and no breaks at all) and for JSON without `''`, at most once per `FindMatches` for indented YAML where both `FindFolded` and `FindInBlocks` run. A block value that begins in the window behind a header in the head (`head` not empty) is found with the gate on, for LF and CR LF. The stripped buffer and its prefix
+hashes are zeroed after a shorter window, after the same length with a shorter stripped text, after a throw behind the search, and on `Dispose`. **Break-it-once** besides: (e) the gate asked before the early return; (f) no zeroing.
+
+**Goal**, `RunOutputGateThroughputTests`, gate on against gate off, YAML with LF and CR LF:
+
+| | 3 deep | 8 deep | 32 deep |
+|---|---|---|---|
+| 200 values and 10 of several lines | at least 2.0 | at least 2.5 | report; at least 1.2 |
+| 200 values and 40 of several lines | at least 1.5 | at least 1.5 | report; at least 1.0 |
+
+No other row of any vault below 0.97. 32 deep has no higher goal: most of its time is `Scan` itself, whose reading of long runs of spaces is slow for every vault (a reviewer measured 6.5 times slower with CR LF than with LF, 200 values on one line). That is not this brief's. If a row of 3 deep stays below 1.3, stop and report the profile. For information, add the YAML text with one of the 10 values
+printed in every window (the gate always opens). Measure when nothing else runs in your sandbox, and give the load average.
+
 ## Item 1: the gate in `FingerprintScanner`
 
 **The gate's entries.** At `Build`: for each free entry with a partner (`StrippedOf` found one and `whitespace > 0`), the partner's (length, hash). NFC and
@@ -95,7 +146,7 @@ An internal test seam says how often the readings ran (a counter in the state): 
 
 Extend `ScannerThroughputTests` with a row of 200 and 40 values of several lines. Add an opt-in test of the same kind over `RunOutputMatcher` (through `StreamRedactor`, 4,096-character chunks), built as T79's item 2 says (`--no-incremental -p:Optimize=true`; the Release configuration leaves these tests out), taking turns between gate
 off (an internal seam, as T79's `vectors`) and on, for the table's vaults and: log CR LF, log without breaks, JSON, a YAML text nested 3, 8 and 32 deep, and the same YAML with CR LF. One more row, for information: a value `pass word\n` and a log with `password` in every line, where the gate matches all the time (accepted; say how slow it is).
-**Goal** for the scanner alone, 200 and 10 of several lines, log CR LF: at least 1.8 times gate-off. If it is below 1.3, stop and report the profile.
+(The goal for the scanner alone that stood here is gone: the goals are 1R's 5 per cent for `Scan` and 3R's table. Gate off is now `RunOutputMatcher.For`'s seam. The values of several lines stay the 1,700 to 3,300-character PEM keys of `RunOutputGateThroughputTests`.)
 
 ## Item 3: the gate in `RunOutputMatcher`
 
@@ -110,7 +161,7 @@ off (an internal seam, as T79's `vectors`) and on, for the table's vaults and: l
   can't come out of these views unless it is in the raw text (again but for a doubled quote). Strip them once, at construction: the short ones in `FingerprintStreamMatcher`, the long ones in `PlaintextFormsMatcher`. A form of white space only is treated as a value of white space only. They are immutable strings, as the forms are today; nothing to clear.
 - **A doubled quote** (`''`) in the window: the views that pair quotes hold another text. Gate them on the stripped form of the window with its quotes paired (one pass from the left, as `FoldView` pairs), or, simpler, don't gate a window that holds one. Take
   the simple way unless item 2 shows that it matters.
-- `FindFoldedEscapes` and the decoded views stay as they are: escapes change other characters. (The scanner's own gate already makes each cheaper.)
+- `FindFoldedEscapes` and the decoded views stay as they are: escapes change other characters.
 - `FoldedPendingFrom` and `BlocksPendingFrom` stay exact and ungated. They may read less: `_copy.PendingFrom` looks back over a bounded number of view characters, so only that much of the end of a view need be built. Do this only if the profile says it is
   worth it, and show that the results are equal.
 
@@ -138,14 +189,13 @@ do what is simple and report what is left and where it comes from. Tests as T79'
 
 ## Notes from the reviews
 
-- The state's lists of gate matches and regions are reused, as `Hits` and `Spare` are (T79's zero allocation holds).
 - The stripped buffers can shrink while the window's length stays the same (letters, then as many spaces): zero what the stripped text no longer uses.
 - A form of white space only strips to `""`, and `IndexOf("")` always matches: leave such forms out when stripping, or the gate never closes.
 - Item 4: a head with no blank line and one with some aren't the same to `BlocksPendingFrom`. Today's `FindInBlocks` can report one match several times when several heads give it; there, compare the distinct matches and the redactor's output.
 
 ## At the end
 
-`./runtests.sh` once after the last commit, the opt-in long comparisons once, item 2's tables before item 1 and after each item. Report as for T79: every break-it-once with the test that failed, and anything you noticed and left alone.
+`./runtests.sh` once after the last commit, the opt-in long comparisons once, item 2's matcher table after items 4, 5, 1R and 3R. Report as for T79: every break-it-once with the test that failed, and anything you noticed and left alone.
 
 ## Out of scope
 
