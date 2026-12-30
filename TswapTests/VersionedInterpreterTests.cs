@@ -21,6 +21,11 @@ public sealed class VersionedInterpreterTests
     [InlineData("irb", "irb3.3", "s.rb", "{{x}}")]
     [InlineData("bash", "bash-5.2", "-c", "echo {{x}}")]
     [InlineData("node", "node_22", "-e", "1", "{{x}}")]
+    [InlineData("node", "node-22-alpha1", "-e", "1", "{{x}}")]
+    [InlineData("node", "node-22-rc-1", "-e", "1", "{{x}}")]
+    [InlineData("node", "node-22:1", "-e", "1", "{{x}}")]
+    [InlineData("python", "docker.io/python-3.12:1@sha256:0123", "-c", "1", "{{x}}")]
+    [InlineData("Rscript", "Rscript-4.3", "-e", "print('{{x}}')")]
     [InlineData("python", "python3.13d", "-c", "print('{{x}}')")]
     [InlineData("perl", "perl-5.42.0rc1", "-e", "1", "{{x}}")]
     [InlineData("php", "php8.3-debian", "-r", "echo '{{x}}';")]
@@ -33,6 +38,7 @@ public sealed class VersionedInterpreterTests
     [Theory]
     [InlineData("perl", "sudo", "perl5.42.3", "-e", "print '{{x}}'")]
     [InlineData("node", "nice", "-n", "5", "node-22", "-e", "1", "{{x}}")]
+    [InlineData("node", "sudo", "node-22:1", "-e", "1", "{{x}}")]
     [InlineData("lua", "timeout", "5", "lua5.4", "-e", "1", "{{x}}")]
     [InlineData("ruby", "find", ".", "-exec", "ruby3.3", "-e", "1", "{{x}}", ";")]
     public void BehindAWrapper_Too(string program, params string[] command) =>
@@ -55,6 +61,8 @@ public sealed class VersionedInterpreterTests
     [InlineData("ansible", "node-1", "-e", "{{x}}")]
     [InlineData("r2", "-e", "x", "{{x}}")]
     [InlineData("cmd2", "-c", "{{x}}")]
+    [InlineData("docker", "run", "img", "node-22", "-e", "1", "{{x}}")] // docs/security-model.md
+    [InlineData("curl", "-e", "x", "node-1:9100", "{{x}}")]
     [InlineData("node-exporter", "-e", "{{x}}")]
     [InlineData("sha256", "-c", "{{x}}")]
     public void AScript_AMachinesName_OrAnotherProgram_IsAllowed(params string[] command) =>
@@ -63,8 +71,11 @@ public sealed class VersionedInterpreterTests
     [Fact]
     public void AFileToken_IsRefusedWithThem_ButNotWithAMachinesName()
     {
-        Assert.NotNull(Validation.GetFileTokenRefusal(["node-22", "s.js", "{{@f}}"]));
-        Assert.NotNull(Validation.GetFileTokenRefusal(["nice", "perl5.42.3", "s.pl", "{{@f}}"]));
+        Assert.Equal("node-22", Validation.GetFileTokenRefusal(["node-22", "s.js", "{{@f}}"])?.Program);
+        Assert.Equal("perl5.42.3", Validation.GetFileTokenRefusal(["nice", "perl5.42.3", "s.pl", "{{@f}}"])?.Program);
+        Assert.Equal("R-4.3", Validation.GetFileTokenRefusal(["sudo", "R-4.3", "-f", "s.R", "{{@f}}"])?.Program);
+        Assert.Null(Validation.GetFileTokenRefusal(["r2", "{{@f}}"]));
+        Assert.Null(Validation.GetFileTokenRefusal(["cmd2", "{{@f}}"]));
         Assert.Null(Validation.GetFileTokenRefusal(["helm", "upgrade", "node-1", "./chart", "-f", "{{@f}}"]));
     }
 }
