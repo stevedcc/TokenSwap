@@ -173,14 +173,27 @@ public sealed class ToCommentJsonTests : IDisposable
     [InlineData("a.json", "{\"k\": \"" + A + "\", \"cmd\": \"use # tswap: pw:json\"}", "refuse to fill a.json as it is")]
     [InlineData("a.json", "{\"k\": \"" + A + "\", \"j\": \"# tswap: pw\"}", "needs the json word")]
     [InlineData("a.json", "{\"k\": \"" + A + "\"} // # tswap: " + A + ".x", "refuse to fill a.json as it is")]
+    // Without a stored value in it.
+    [InlineData("a.json", "{\"cmd\": \"use # tswap: pw:json\"}", "refuse to fill a.json as it is")]
+    [InlineData("a.json", "{\"j\": \"# tswap: pw\"}", "needs the json word")]
+    [InlineData("a.json", "{\"# tswap: pw:json\": 1}", "refuse to fill a.json as it is")]
+    [InlineData("a.json", "{\"k\": 1} // # tswap: nope", "refuse to fill a.json as it is")]
     public void AFileTheFillWouldRefuse_IsLeftUnchanged(string name, string content, string reason)
     {
-        var (path, exit, stderr) = Run(name, content);
+        foreach (var options in new string[][] { [], ["--dry-run"] })
+        {
+            var (path, exit, stderr) = Run(name, content, options);
 
-        Assert.Equal(1, exit);
-        Assert.Contains(reason, stderr);
-        Assert.Contains("File unchanged.", stderr);
-        Assert.Equal(content, File.ReadAllText(path));
+            Assert.Equal(1, exit);
+            Assert.Contains(reason, stderr);
+            Assert.Contains("File unchanged.", stderr);
+            Assert.Equal(content, File.ReadAllText(path));
+        }
+        if (!content.Contains("# tswap:"))
+            return; // nothing to fill
+        // And the fill does refuse it.
+        var (applied, stdout, _) = _m.Run("", ["apply", _m.PathOf(name)]);
+        Assert.Equal((1, ""), (applied, stdout));
     }
 
     [Theory]
@@ -208,23 +221,40 @@ public sealed class ToCommentJsonTests : IDisposable
     [InlineData("a.txt", true)]
     [InlineData("a.env", false)]
     [InlineData("a.toml", false)]
+    [InlineData("a.yaml", false)]
+    [InlineData("a.sh", false)]
+    [InlineData("a.tf", false)]
     public void WhereTheReaderDecidesAboutComments_ANoteSaysSo(string name, bool note)
     {
-        var (path, exit, stderr) = Run(name, $"password = {A}\n");
+        // Comments of both kinds: '#' ones are known there.
+        var content = $"; one\n# two\npassword = {A}\n";
+        foreach (var dryRun in new[] { true, false })
+        {
+            var (path, exit, stderr) = Run(name, content, dryRun ? ["--dry-run"] : []);
 
-        Assert.Equal(0, exit);
-        Assert.Equal("password = \"\"  # tswap: pw\n", File.ReadAllText(path));
-        Assert.Equal(note, stderr.Contains("Note: a filled copy keeps the marker as a comment after the value."));
+            Assert.Equal(0, exit);
+            Assert.Equal(dryRun ? content : "; one\n# two\npassword = \"\"  # tswap: pw\n", File.ReadAllText(path));
+            Assert.Equal(note, stderr.Contains("Note: a filled copy keeps the marker as a comment after the value. Not every program that reads " +
+                                               "such a file takes a '#' there "));
+            if (!dryRun)
+                Assert.Equal($"; one\n# two\npassword = \"{A}\"  # tswap: pw\n", Filled(path));
+        }
     }
 
-    [Fact]
-    public void AnIniFileWithOnlySemicolonComments_IsRefused()
+    [Theory]
+    [InlineData("a.ini")]
+    [InlineData("a.conf")]
+    [InlineData("a.txt")]
+    public void AFileWithOnlySemicolonComments_IsRefused(string name)
     {
         var content = $"; the database\n[db]\npassword = {A}\n";
-        var (path, exit, stderr) = Run("a.ini", content);
+        foreach (var options in new string[][] { [], ["--dry-run"] })
+        {
+            var (path, exit, stderr) = Run(name, content, options);
 
-        Assert.Equal(1, exit);
-        Assert.Contains("has ';' comments and no '#' ones", stderr);
-        Assert.Equal(content, File.ReadAllText(path));
+            Assert.Equal(1, exit);
+            Assert.Contains("has ';' comments and no '#' ones", stderr);
+            Assert.Equal(content, File.ReadAllText(path));
+        }
     }
 }

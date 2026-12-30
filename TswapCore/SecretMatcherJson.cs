@@ -48,7 +48,9 @@ public sealed partial class SecretMatcher
         IReadOnlyList<string> names = [.. converted.Select(static c => BaseName(c.Token)).Distinct().Order(StringComparer.Ordinal)];
 
         // #459: a name no marker can hold is refused by the command, which names it; such a marker can't be tried here.
-        if (converted.Count > 0 && names.All(Validation.HasNameCharacters))
+        var usable = names.All(Validation.HasNameCharacters);
+        CheckTheFillTakes(usable ? result : content, file);
+        if (converted.Count > 0 && usable)
             CheckItFillsBack(content, result, markerStarts, converted, values, file);
 
         var starts = PlaintextScan.LineStarts(content);
@@ -57,12 +59,12 @@ public sealed partial class SecretMatcher
 
     private static string JsonMarker(string token) => $"\"# tswap: {token}:json\"";
 
-    private void CheckItFillsBack(string content, string result, HashSet<int> markerStarts, List<(int Start, int End, string Token)> converted,
-        Dictionary<string, string> values, string file)
+    /// <summary>Refuses a text with marker-shaped text the fill refuses, whether or not it holds a stored value.</summary>
+    private void CheckTheFillTakes(string text, string file)
     {
         try
         {
-            JsonMarkerFill.CheckMarkers(result);
+            JsonMarkerFill.CheckMarkers(text);
         }
         catch (TswapException ex)
         {
@@ -70,6 +72,11 @@ public sealed partial class SecretMatcher
             throw new TswapException(
                 $"'apply' and 'run' refuse to fill {file} as it is, so a marker in it would be no use. File unchanged. Their reason: {Redact(ex.Message)}");
         }
+    }
+
+    private static void CheckItFillsBack(string content, string result, HashSet<int> markerStarts,
+        List<(int Start, int End, string Token)> converted, Dictionary<string, string> values, string file)
+    {
         string filled;
         try
         {

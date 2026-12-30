@@ -36,8 +36,8 @@ public static class ToCommentFormats
 {
     /// <summary>The list as the refusals print it.</summary>
     public const string Supported =
-        "YAML (.yaml, .yml), TOML (.toml), .env files, shell (.sh, .bash, .zsh, .ksh), Terraform (.tf, .tfvars, .hcl), .conf, .ini, .txt " +
-        "and JSON (.json, .jsonc, .json5, .jsonl, .ndjson)";
+        "YAML (.yaml, .yml), TOML (.toml), .env files, shell (.sh, .bash, .zsh, .ksh, .envrc, .profile, .bashrc and the like), Terraform (.tf, .tfvars, .hcl), .conf, .ini, .txt " +
+        "and JSON (.json, .jsonc, .json5, .jsonl, .ndjson, .json-seq)";
 
     private static readonly HashSet<string> CommentParts =
         new(StringComparer.OrdinalIgnoreCase) { "yaml", "yml", "toml", "env", "sh", "bash", "zsh", "ksh", "tf", "tfvars", "hcl" };
