@@ -396,7 +396,9 @@ Limits:
   record from a single-line one by its fingerprints, and holding back every read's trailing
   whitespace for that would hold every line end. Such a value can only be stored with
   `sudo tswap add` (`ingest` trims trailing whitespace), which warns when a value ends in
-  whitespace or is only whitespace.
+  whitespace or is only whitespace. In `run` (brief T80, #686) such a value is not found where only folding or a YAML
+  block's indentation would make it out of other white space (`a`, a line break and a tab, then `b`, read as one space):
+  those readings run only when the output may hold a value with other characters too.
 - **Short values are matched as whole words only** (brief T30, #314). A value version shorter than 8
   characters (UTF-16 code units, `Validation.ShortValueLength`) is masked, in every form of it (plain,
   whitespace-stripped, base64, base64url, and for `run`'s own values every escaped file form and encoding,
@@ -490,6 +492,11 @@ Limits:
   already show, and nothing about a guess's prefix.
 - **A guessing oracle, as `redact` already is:** a child can test a guess against every vault value
   by printing it and watching for a label; the labels show secret names, which `names` lists anyway.
+- **Timing tells whether a guessed value has white space** (since 0.4.1, #686). `run` reads indented or folded output
+  in more ways, which takes longer, when that output without its spaces, tabs and line breaks holds a stored value
+  without its own. So a child that already knows a value's text without its white space can print it with other white
+  space, time that, and learn that the stored value has white space, which masking alone doesn't say. The text without
+  white space it can confirm anyway: that is a stored form, and is masked.
 - **A redaction failure fails closed:** the held text and the rest of the output (of that stream, when
   output is redirected and stdout and stderr are redacted on their own) are discarded, a
   marker `[output truncated: redaction failed]` is written, and `run` ends with an error whose text

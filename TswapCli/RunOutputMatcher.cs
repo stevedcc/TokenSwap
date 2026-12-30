@@ -51,8 +51,20 @@ namespace TswapCli;
 /// begins in, kept as <see cref="EscapeContext.Heads"/>.
 /// </para>
 /// <para>
+/// Brief T80 (#686): the white-space gate. The folded and block readings (<see cref="FindFolded"/>, <see cref="FindInBlocks"/>)
+/// change nothing but white space (but for a doubled quote), so a value they find that the raw text doesn't hold has white
+/// space, and its stripped partner stands in one piece in the window without CR, LF, space and tab. Before building them the
+/// window is stripped and the raw matcher asked (<see cref="FingerprintStreamMatcher.MayHold"/>: its scanners, and the short
+/// forms with white space) and the long forms (<see cref="PlaintextFormsMatcher.MayHold"/>), at most once per window; a window
+/// that holds <c>''</c> is read without asking. "No" skips those readings for that window, and nothing else. A value of white
+/// space only is no longer found by these readings alone: it is masked where the raw matcher or a view decoded from escapes
+/// finds it, and in these readings only when something else opens the gate (its entry looks like that of any value on one
+/// line, so the gate can't tell it).
+/// </para>
+/// <para>
 /// Each thread's state holds output (the last window and its codes) until the next window replaces it or
-/// <see cref="Dispose"/> clears it; the views are pooled buffers returned cleared.
+/// <see cref="Dispose"/> clears it; the views are pooled buffers returned cleared. The stripped window and its prefix hashes
+/// are zeroed as soon as the gate has answered.
 /// </para>
 /// </summary>
 internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
@@ -74,6 +86,12 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
     private readonly PlaintextFormsMatcher _forms;
     private readonly int _maxStartStates;
     private readonly bool _folds; // some value may be printed folded over lines
+    // Brief T80, item 4: heads that differ only in how many blank lines they hold are kept as one, with their counts; false
+    // only in tests (today's heads, one string each).
+    private readonly bool _mergeHeads;
+    // Brief T80, item 3R: false only in tests and measurements (the readings always built, the gate never asked).
+    private readonly bool _whiteSpaceGate;
+    private long _gateAsked;
 
     /// <summary>The views of <see cref="FoldView"/> have the first ordinals of <see cref="_copy"/>'s, the decoded ones the rest.</summary>
     private const int LiteralOrdinal = (int)FoldReading.Literal, TrimmedOrdinal = (int)FoldReading.Trimmed;
@@ -86,8 +104,11 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         FirstBlockOrdinal = OtherFoldedEscapeOrdinal + 1, BlockOrdinals = 16, FirstDecodedOrdinal = FirstBlockOrdinal + BlockOrdinals;
     private readonly ThreadLocal<EscapeContext> _escape = new(() => new(), trackAllValues: true);
 
-    private RunOutputMatcher(FingerprintStreamMatcher raw, IReadOnlyList<StreamReplacement> longForms, int maxStartStates)
+    private RunOutputMatcher(FingerprintStreamMatcher raw, IReadOnlyList<StreamReplacement> longForms, int maxStartStates, bool mergeHeads,
+        bool whiteSpaceGate)
     {
+        _mergeHeads = mergeHeads;
+        _whiteSpaceGate = whiteSpaceGate;
         _raw = raw;
         _copy = raw.SharingScanners();
         _forms = new PlaintextFormsMatcher(longForms);
@@ -107,12 +128,24 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         For(raw, longForms, DefaultMaxStartStates);
 
     /// <summary>Test seam for D3's cap of distinct start states (16).</summary>
-    internal static RunOutputMatcher For(FingerprintStreamMatcher raw, IReadOnlyList<StreamReplacement> longForms, int maxStartStates)
+    internal static RunOutputMatcher For(FingerprintStreamMatcher raw, IReadOnlyList<StreamReplacement> longForms, int maxStartStates) =>
+        For(raw, longForms, maxStartStates, mergeHeads: true);
+
+    /// <summary>Brief T80, item 4, for tests: <paramref name="mergeHeads"/> false keeps today's heads, one string each.</summary>
+    internal static RunOutputMatcher For(FingerprintStreamMatcher raw, IReadOnlyList<StreamReplacement> longForms, int maxStartStates, bool mergeHeads) =>
+        For(raw, longForms, maxStartStates, mergeHeads, whiteSpaceGate: true);
+
+    /// <summary>Brief T80, item 3R, for tests and measurements: <paramref name="whiteSpaceGate"/> false never asks the gate and always builds the readings.</summary>
+    internal static RunOutputMatcher For(FingerprintStreamMatcher raw, IReadOnlyList<StreamReplacement> longForms, bool whiteSpaceGate) =>
+        For(raw, longForms, DefaultMaxStartStates, mergeHeads: true, whiteSpaceGate);
+
+    internal static RunOutputMatcher For(FingerprintStreamMatcher raw, IReadOnlyList<StreamReplacement> longForms, int maxStartStates, bool mergeHeads,
+        bool whiteSpaceGate)
     {
         ArgumentNullException.ThrowIfNull(raw);
         ArgumentNullException.ThrowIfNull(longForms);
         ArgumentOutOfRangeException.ThrowIfLessThan(maxStartStates, 1);
-        return new RunOutputMatcher(raw, longForms, maxStartStates);
+        return new RunOutputMatcher(raw, longForms, maxStartStates, mergeHeads, whiteSpaceGate);
     }
 
     /// <summary>D5: <c>max(raw, 10m + R(m - 1))</c>, <c>m</c> the longest view match, clamped to <see cref="int.MaxValue"/>.</summary>
@@ -124,15 +157,21 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
     public void FindMatches(ReadOnlySpan<char> window, ICollection<StreamMatch> matches)
     {
         _raw.FindMatches(window, matches);
-        FindFolded(window, matches);
+        // Brief T80, item 3R: the gate's answer for this window, asked at most once (Unasked, Open or Closed).
+        var gate = Gate.Unasked;
+        FindFolded(window, matches, ref gate);
         var context = _escape.Value!;
         var heads = CandidateHeads(context, window);
-        foreach (var head in heads)
-            FindInBlocks(head, window, matches);
+        // Brief T80, item 4: what a block in the window holds doesn't depend on how many blank lines stood before it (a hit that
+        // begins in them isn't reported), so one head of each range is read. Item 5: a head is written out only for a window
+        // with an indented break to read.
+        if (_folds && FoldView.HoldsIndentedBreak(window))
+            foreach (var head in heads)
+                FindInBlocks(context.At(head, head.Lo), window, matches, ref gate);
         var states = CandidateStates(context, window);
         if (states.Count == 0 && !EscapeView.HoldsEscape(window))
         {
-            context.Replace(window, [], heads, allText: true, gated: true);
+            context.Replace(window, null, allText: true, gated: true, AfterWindowKept);
             return;
         }
         if (!states.Exists(s => s.State == ViewState.Start))
@@ -157,8 +196,8 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         }
 
         List<DecodedView> recorded = [];
-        HashSet<(int Start, int Length, string Label)> reported = [];
-        List<StreamMatch> hits = [];
+        var (reported, hits) = (context.Reported, context.Hits);
+        reported.Clear();
         var allText = true;
         var kept = false;
         try
@@ -195,11 +234,13 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
                 }
             }
             FindFoldedEscapes(window, states, reported, matches);
-            context.Replace(window, recorded, heads, allText, gated: false);
+            context.Replace(window, recorded, allText, gated: false, AfterWindowKept);
             kept = true;
         }
         finally
         {
+            reported.Clear();
+            hits.Clear();
             if (!kept)
             {
                 foreach (var record in recorded)
@@ -446,14 +487,54 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         }
     }
 
+    /// <summary>Brief T80, item 3R: the gate's answer for one window.</summary>
+    private enum Gate { Unasked, Open, Closed }
+
+    /// <summary>Brief T80, for tests: how often the gate was asked (stripped and searched).</summary>
+    internal long GateAsked => Interlocked.Read(ref _gateAsked);
+
+    /// <summary>
+    /// Whether the folded and block readings of <paramref name="window"/> are built: asked once per window. A window that
+    /// holds <c>''</c> is read without asking (the readings that pair quotes hold another text).
+    /// </summary>
+    private bool IsOpen(ReadOnlySpan<char> window, ref Gate gate)
+    {
+        if (gate == Gate.Unasked)
+        {
+            gate = !_whiteSpaceGate || FoldView.HoldsDoubledQuote(window) || MayHold(window) ? Gate.Open : Gate.Closed;
+            if (gate == Gate.Open)
+                AfterGateOpened?.Invoke();
+        }
+        return gate == Gate.Open;
+    }
+
+    /// <summary>The window stripped of CR, LF, space and tab into the context's buffer, and asked of; both buffers zeroed after.</summary>
+    private bool MayHold(ReadOnlySpan<char> window)
+    {
+        Interlocked.Increment(ref _gateAsked);
+        var context = _escape.Value!;
+        var stripped = context.Strip(window);
+        try
+        {
+            return _raw.MayHold(stripped, ref context.GatePrefix) || _forms.MayHold(stripped);
+        }
+        finally
+        {
+            context.ClearStripped();
+        }
+    }
+
     public int PendingFrom(ReadOnlySpan<char> window)
     {
         var rawPending = _raw.PendingFrom(window);
         var pending = Math.Min(rawPending, FoldedPendingFrom(window));
         var context = _escape.Value!;
         var known = context.Has && window.SequenceEqual(context.Text);
-        foreach (var head in known ? context.Heads : [""])
-            pending = Math.Min(pending, BlocksPendingFrom(head, window));
+        if (!known)
+            pending = Math.Min(pending, BlocksPendingFrom(HeadRange.Single(""), window));
+        else
+            foreach (var head in context.Heads)
+                pending = Math.Min(pending, BlocksPendingFrom(head, window));
         if (known ? context.Gated : !EscapeView.HoldsEscape(window))
         {
             CheckHeldTail(window.Length, pending);
@@ -530,16 +611,19 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
     }
 
     /// <summary>#543: the values in <paramref name="window"/> read as YAML's plain, single-quoted and block scalars.</summary>
-    private void FindFolded(ReadOnlySpan<char> window, ICollection<StreamMatch> matches)
+    private void FindFolded(ReadOnlySpan<char> window, ICollection<StreamMatch> matches, ref Gate gate)
     {
         var indented = _folds && FoldView.HoldsBreakToRead(window);
         if (!indented && !FoldView.HoldsDoubledQuote(window))
             return;
+        if (!IsOpen(window, ref gate))
+            return;
         var view = ArrayPool<char>.Shared.Rent(window.Length);
         var rawStart = ArrayPool<int>.Shared.Rent(window.Length);
         var rawEnd = ArrayPool<int>.Shared.Rent(window.Length);
-        List<StreamMatch> hits = [];
-        HashSet<(int Start, int Length, string Label)> reported = [];
+        var context = _escape.Value!;
+        var (hits, reported) = (context.Hits, context.Reported);
+        reported.Clear();
         try
         {
             // Without an indented line break the readings are the same.
@@ -570,6 +654,8 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         }
         finally
         {
+            hits.Clear();
+            reported.Clear();
             ArrayPool<char>.Shared.Return(view, clearArray: true);
             ArrayPool<int>.Shared.Return(rawStart, clearArray: true);
             ArrayPool<int>.Shared.Return(rawEnd, clearArray: true);
@@ -629,54 +715,355 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         }
     }
 
-    /// <summary>#672: the <see cref="BlockView.Head"/>s of what was printed before <paramref name="window"/>; an empty one when it goes on from nothing.</summary>
-    private List<string> CandidateHeads(EscapeContext context, ReadOnlySpan<char> window)
+    /// <summary>
+    /// #672: the <see cref="BlockView.Head"/>s of what was printed before <paramref name="window"/>; an empty one when it goes on
+    /// from nothing. Brief T80, item 4: heads that differ only in how many blank lines they hold come as one range
+    /// (<see cref="HeadRange"/>). Each head of the last window is carried from continuation to continuation (a head is the same
+    /// however the text was cut), so <see cref="BlockView.Head"/> reads each piece of the text once per range.
+    /// </summary>
+    private List<HeadRange> CandidateHeads(EscapeContext context, ReadOnlySpan<char> window)
     {
+        var result = context.NextHeads;
+        result.Clear();
         if (!_folds || !context.Has)
-            return [""];
+        {
+            result.Add(HeadRange.Single(""));
+            return result;
+        }
+        var continuations = context.Continuations;
+        continuations.Clear();
+        if (context.Pending < 0)
+            continuations.Add(context.Text.Length);
+        else
+            Continuations(context.Text, window, context.Pending, continuations);
+        if (!_mergeHeads)
+        {
+            result.AddRange(TodaysHeads(context, continuations));
+            return result;
+        }
+        var heads = context.HeadSet;
+        heads.Clear();
+        var (current, next) = (context.Current, context.Next);
+        foreach (var before in context.Heads)
+        {
+            current.Clear();
+            current.Add(before);
+            var at = 0;
+            // The continuations ascending: each head is carried over the text between one and the next.
+            foreach (var h in continuations)
+            {
+                next.Clear();
+                foreach (var range in current)
+                    Advance(range, context.Text[at..h], next, context);
+                current.Clear();
+                context.Normaliser.Normalise(next, current);
+                foreach (var range in current)
+                    heads.Add(range);
+                at = h;
+            }
+        }
+        heads.ToList(result);
+        if (result.Count == 0)
+            result.Add(HeadRange.Single(""));
+        return result;
+    }
+
+    /// <summary>Brief T80, item 4, for tests: today's heads, one string each, every continuation read from the last window's start.</summary>
+    private static List<HeadRange> TodaysHeads(EscapeContext context, List<int> continuations)
+    {
         List<string> heads = [];
-        foreach (var h in context.Pending < 0 ? [context.Text.Length] : Continuations(context.Text, window, context.Pending))
+        foreach (var h in continuations)
         {
             foreach (var before in context.Heads)
             {
-                var head = BlockView.Head(before, context.Text.AsSpan(0, h));
+                var head = BlockView.Head(before.At(before.Lo), context.Text[..h]);
                 if (!heads.Contains(head))
                     heads.Add(head);
             }
         }
-        return heads.Count == 0 ? [""] : heads;
+        return heads.Count == 0 ? [HeadRange.Single("")] : [.. heads.Select(HeadRange.Single)];
+    }
+
+    /// <summary>
+    /// Brief T80, item 4: the heads of <paramref name="range"/> followed by <paramref name="text"/>, into <paramref name="into"/>.
+    /// The head of each count follows from the count until a decision of <see cref="BlockView.Head"/> changes with it (the header
+    /// is no longer within <see cref="FoldView.RunLimit"/>), and is the same from there on; a range whose ends don't follow so is
+    /// halved.
+    /// </summary>
+    private static void Advance(HeadRange range, ReadOnlySpan<char> text, List<HeadRange> into, EscapeContext context)
+    {
+        var first = context.Carry(range, range.Lo, text);
+        if (range.Lo == range.Hi)
+        {
+            into.Add(first);
+            return;
+        }
+        var last = context.Carry(range, range.Hi, text);
+        if (first == last)
+        {
+            into.Add(first); // the same head for every count
+            return;
+        }
+        if (first.Unit.Length > 0 && first.SameKind(last) && last.Lo - first.Lo == range.Hi - range.Lo)
+        {
+            into.Add(first with { Hi = last.Hi }); // each count's own head, as many blank lines more or fewer
+            return;
+        }
+        var middle = range.Lo + (range.Hi - range.Lo) / 2;
+        Advance(range with { Hi = middle }, text, into, context);
+        Advance(range with { Lo = middle + 1 }, text, into, context);
+    }
+
+    /// <summary>
+    /// Brief T80, item 4: a set of heads, <c>Prefix + Unit × c + Tail</c> for every count <c>c</c> from <see cref="Lo"/> to
+    /// <see cref="Hi"/>; a single head when <see cref="Unit"/> is empty. <see cref="Prefix"/> ends after a line break that follows
+    /// a line other than white space, <see cref="Unit"/> is a blank line (spaces and a line break), and <see cref="Tail"/> doesn't
+    /// begin with it. A head without blank lines there is a single head, so it is never one range with heads that have some.
+    /// </summary>
+    internal readonly record struct HeadRange(string Prefix, string Unit, string Tail, int Lo, int Hi)
+    {
+        public static HeadRange Single(string head) => new(head, "", "", 0, 0);
+
+        /// <summary>The head of count <paramref name="count"/>.</summary>
+        public string At(int count)
+        {
+            if (Unit.Length == 0)
+                return Prefix;
+            var sb = new System.Text.StringBuilder(Prefix.Length + count * Unit.Length + Tail.Length).Append(Prefix);
+            for (var i = 0; i < count; i++)
+                sb.Append(Unit);
+            return sb.Append(Tail).ToString();
+        }
+
+        /// <summary>Brief T80, item 5: <see cref="At"/> written into <paramref name="buffer"/> (grown when short, the old one zeroed), without a string.</summary>
+        public ReadOnlySpan<char> At(int count, ref char[] buffer)
+        {
+            if (Unit.Length == 0)
+                return Prefix;
+            var length = Prefix.Length + count * Unit.Length + Tail.Length;
+            if (buffer.Length < length)
+            {
+                Array.Clear(buffer);
+                buffer = new char[Math.Max(length, 2 * buffer.Length)];
+            }
+            var into = buffer.AsSpan();
+            Prefix.CopyTo(into);
+            var at = Prefix.Length;
+            for (var i = 0; i < count; i++, at += Unit.Length)
+                Unit.CopyTo(into[at..]);
+            Tail.CopyTo(into[at..]);
+            return buffer.AsSpan(0, length);
+        }
+
+        /// <summary>Whether the two are heads of one kind, differing at most in their count.</summary>
+        public bool SameKind(HeadRange other) =>
+            string.Equals(Prefix, other.Prefix, StringComparison.Ordinal) && string.Equals(Unit, other.Unit, StringComparison.Ordinal)
+            && string.Equals(Tail, other.Tail, StringComparison.Ordinal);
+
+        /// <summary>
+        /// <paramref name="head"/> as a range of one count: the blank lines right after its last line that isn't white space,
+        /// counted, when there are any; otherwise a single head. <see cref="At"/> of the count gives <paramref name="head"/> back.
+        /// </summary>
+        public static HeadRange Of(string head)
+        {
+            var span = head.AsSpan();
+            var start = span.LastIndexOfAny('\r', '\n') + 1;
+            var content = span[..start].TrimEnd(" \r\n").Length;
+            if (start == 0 || content == start || span[content] is not ('\r' or '\n'))
+                return Single(head);
+            var blanks = content + BreakLength(span, content);
+            if (blanks >= start)
+                return Single(head);
+            var unit = span[blanks..];
+            var unitLength = unit.IndexOfAny('\r', '\n');
+            unitLength += BreakLength(unit, unitLength);
+            if (unit[..unitLength].ContainsAnyExcept(" \r\n"))
+                return Single(head);
+            var count = 0;
+            var at = blanks;
+            while (at + unitLength <= start && span.Slice(at, unitLength).SequenceEqual(unit[..unitLength]))
+            {
+                at += unitLength;
+                count++;
+            }
+            return new(head[..blanks], head.Substring(blanks, unitLength), head[at..], count, count);
+        }
+
+        /// <summary>The length of the line break at <paramref name="at"/>: CRs and an LF after them, or one CR, or an LF.</summary>
+        private static int BreakLength(ReadOnlySpan<char> text, int at)
+        {
+            if (text[at] == '\n')
+                return 1;
+            var crs = text[at..].IndexOfAnyExcept('\r');
+            return crs < 0 ? text.Length - at : text[at + crs] == '\n' ? crs + 1 : 1;
+        }
+    }
+
+    /// <summary>Brief T80, item 4: heads, each range's counts merged with those of every range of its kind (no list searched).</summary>
+    internal sealed class HeadSet
+    {
+        private readonly Dictionary<(string Prefix, string Unit, string Tail), List<(int Lo, int Hi)>> _ranges = [];
+        private readonly List<(string, string, string)> _order = [];
+        private readonly Stack<List<(int Lo, int Hi)>> _free = [];
+
+        /// <summary>Brief T80, item 5: empty again, its lists kept for the next heads.</summary>
+        public void Clear()
+        {
+            foreach (var counts in _ranges.Values)
+            {
+                counts.Clear();
+                _free.Push(counts);
+            }
+            _ranges.Clear();
+            _order.Clear();
+        }
+
+        public void Add(HeadRange range)
+        {
+            var key = (range.Prefix, range.Unit, range.Tail);
+            if (!_ranges.TryGetValue(key, out var counts))
+            {
+                _ranges[key] = counts = _free.Count > 0 ? _free.Pop() : [];
+                _order.Add(key);
+            }
+            counts.Add((range.Lo, range.Hi));
+        }
+
+        /// <summary>The heads, each kind's counts as few ranges as cover them, in the order the kinds came.</summary>
+        public List<HeadRange> ToList()
+        {
+            List<HeadRange> result = [];
+            ToList(result);
+            return result;
+        }
+
+        /// <summary>The same, added to <paramref name="result"/>.</summary>
+        public void ToList(List<HeadRange> result)
+        {
+            foreach (var key in _order)
+            {
+                var counts = _ranges[key];
+                counts.Sort();
+                var (lo, hi) = counts[0];
+                for (var i = 1; i < counts.Count; i++)
+                {
+                    var (from, to) = counts[i];
+                    if (from <= hi + 1)
+                        hi = Math.Max(hi, to);
+                    else
+                    {
+                        result.Add(new(key.Item1, key.Item2, key.Item3, lo, hi));
+                        (lo, hi) = (from, to);
+                    }
+                }
+                result.Add(new(key.Item1, key.Item2, key.Item3, lo, hi));
+            }
+        }
+
+        public static List<HeadRange> Normalised(List<HeadRange> ranges)
+        {
+            List<HeadRange> result = [];
+            new HeadSet().Normalise(ranges, result);
+            return result;
+        }
+
+        /// <summary><paramref name="ranges"/> merged, added to <paramref name="result"/>, with this set as the scratch.</summary>
+        public void Normalise(List<HeadRange> ranges, List<HeadRange> result)
+        {
+            if (ranges.Count < 2)
+            {
+                result.AddRange(ranges);
+                return;
+            }
+            Clear();
+            foreach (var range in ranges)
+                Add(range);
+            ToList(result);
+            Clear();
+        }
     }
 
     /// <summary>#672: the values with indentation of their own that stand in a block in <paramref name="window"/>, printed after <paramref name="head"/>.</summary>
-    private void FindInBlocks(string head, ReadOnlySpan<char> window, ICollection<StreamMatch> matches)
+    private void FindInBlocks(ReadOnlySpan<char> head, ReadOnlySpan<char> window, ICollection<StreamMatch> matches, ref Gate gate)
     {
         if (!_folds || !FoldView.HoldsIndentedBreak(window))
             return;
+        // The window alone decides: a hit that begins in the head isn't reported.
+        if (!IsOpen(window, ref gate))
+            return;
+        var context = _escape.Value!;
         using var joined = new PooledView(head.Length + window.Length);
         var text = Join(head, window, joined);
-        var lines = BlockView.Lines(text);
-        List<StreamMatch> hits = [];
+        var (lines, indents, groups, hits) = (context.Lines, context.Indents, context.Groups, context.Hits);
+        BlockView.Lines(text, lines);
+        BlockView.Indentations(text, lines, indents);
         using var pooled = new PooledView(text.Length);
-        foreach (var indent in BlockView.Indentations(text, lines))
+        try
         {
-            foreach (var group in BlockView.Groups(text, lines, indent))
+            foreach (var indent in indents)
             {
-                var view = pooled.Text.AsSpan(0, BlockView.Decode(text, lines, group, indent, pooled.Text, pooled.Start, pooled.End));
-                hits.Clear();
-                _copy.FindMatches(view, hits, FirstBlockOrdinal + indent % BlockOrdinals);
-                _forms.FindMatches(view, hits);
-                foreach (var hit in hits)
+                BlockView.Groups(text, lines, indent, groups);
+                foreach (var group in groups)
                 {
-                    if (hit.Length < 1 || hit.Start < 0 || hit.Start + hit.Length > view.Length)
-                        continue;
-                    var (start, end) = (pooled.Start[hit.Start] - head.Length, pooled.End[hit.Start + hit.Length - 1] - head.Length);
-                    if (start < 0 || window[start..end].SequenceEqual(view.Slice(hit.Start, hit.Length)))
-                        continue; // begun before the window, or written as it is: the raw matcher's
-                    if (end - start > MaxMatchLength)
-                        throw new InvalidOperationException(BreakRunMessage);
-                    matches.Add(new StreamMatch(start, end - start, hit.Replacement));
+                    var view = pooled.Text.AsSpan(0, BlockView.Decode(text, lines, group, indent, pooled.Text, pooled.Start, pooled.End));
+                    hits.Clear();
+                    _copy.FindMatches(view, hits, FirstBlockOrdinal + indent % BlockOrdinals);
+                    _forms.FindMatches(view, hits);
+                    foreach (var hit in hits)
+                    {
+                        if (hit.Length < 1 || hit.Start < 0 || hit.Start + hit.Length > view.Length)
+                            continue;
+                        var (start, end) = (pooled.Start[hit.Start] - head.Length, pooled.End[hit.Start + hit.Length - 1] - head.Length);
+                        if (start < 0 || window[start..end].SequenceEqual(view.Slice(hit.Start, hit.Length)))
+                            continue; // begun before the window, or written as it is: the raw matcher's
+                        if (end - start > MaxMatchLength)
+                            throw new InvalidOperationException(BreakRunMessage);
+                        matches.Add(new StreamMatch(start, end - start, hit.Replacement));
+                    }
                 }
             }
+        }
+        finally
+        {
+            hits.Clear();
+        }
+    }
+
+    /// <summary>
+    /// Brief T80, item 4: <see cref="BlocksPendingFrom(ReadOnlySpan{char}, ReadOnlySpan{char})"/> for every head of <paramref name="range"/>. The
+    /// count decides one thing there: whether the white space at the end of the head and the window is a run within
+    /// <see cref="FoldView.RunLimit"/> (<see cref="FoldView.TrailingRun"/>). The range is split where that changes, and one head of
+    /// each part is read.
+    /// </summary>
+    internal int BlocksPendingFrom(HeadRange range, ReadOnlySpan<char> window)
+    {
+        if (!_folds || !FoldView.HoldsIndentedBreak(window))
+            return window.Length;
+        var context = _escape.Value!;
+        if (range.Lo == range.Hi)
+            return BlocksPendingFrom(context.At(range, range.Lo), window);
+        var (lo, hi) = (range.Lo, range.Hi);
+        var first = IsRun(range, lo, window, context);
+        if (first == IsRun(range, hi, window, context))
+            return BlocksPendingFrom(context.At(range, lo), window);
+        // The run grows with the count: the first count that is no longer one.
+        while (lo + 1 < hi)
+        {
+            var middle = lo + (hi - lo) / 2;
+            if (IsRun(range, middle, window, context) == first)
+                lo = middle;
+            else
+                hi = middle;
+        }
+        var low = BlocksPendingFrom(context.At(range, range.Lo), window);
+        return Math.Min(low, BlocksPendingFrom(context.At(range, hi), window));
+
+        static bool IsRun(HeadRange range, int count, ReadOnlySpan<char> window, EscapeContext context)
+        {
+            var head = context.At(range, count);
+            using var joined = new PooledView(head.Length + window.Length);
+            var text = Join(head, window, joined);
+            return FoldView.TrailingRun(text) < text.Length;
         }
     }
 
@@ -684,22 +1071,25 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
     /// #672: where such a value may have begun that <paramref name="window"/> doesn't hold whole. While every line of it so far
     /// is indented alike, <see cref="FoldedPendingFrom"/> holds it.
     /// </summary>
-    private int BlocksPendingFrom(string head, ReadOnlySpan<char> window)
+    internal int BlocksPendingFrom(ReadOnlySpan<char> head, ReadOnlySpan<char> window)
     {
         var pending = window.Length;
         if (!_folds || !FoldView.HoldsIndentedBreak(window))
             return pending;
+        var context = _escape.Value!;
         using var joined = new PooledView(head.Length + window.Length);
         var text = Join(head, window, joined);
         var trailing = FoldView.TrailingRun(text);
-        var lines = BlockView.Lines(text[..trailing]);
+        var (lines, indents, groups) = (context.Lines, context.Indents, context.Groups);
+        BlockView.Lines(text[..trailing], lines);
+        BlockView.Indentations(text, lines, indents);
         using var pooled = new PooledView(text.Length + 1);
-        foreach (var indent in BlockView.Indentations(text, lines))
+        foreach (var indent in indents)
         {
             // White space right after a header may be a value's first, more of it in the text to come.
             if (trailing < text.Length && BlockView.EndsInHeader(text[..trailing], indent))
                 pending = Math.Min(pending, Math.Max(0, trailing - head.Length));
-            var groups = BlockView.Groups(text, lines, indent);
+            BlockView.Groups(text, lines, indent, groups);
             if (groups.Count == 0 || groups[^1].Last != lines.Count - 1)
                 continue; // the text to come can't go on with it
             var n = BlockView.Decode(text[..trailing], lines, groups[^1], indent, pooled.Text, pooled.Start, pooled.End);
@@ -714,7 +1104,7 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         return pending;
     }
 
-    private static ReadOnlySpan<char> Join(string head, ReadOnlySpan<char> window, PooledView into)
+    private static ReadOnlySpan<char> Join(ReadOnlySpan<char> head, ReadOnlySpan<char> window, PooledView into)
     {
         head.CopyTo(into.Text);
         window.CopyTo(into.Text.AsSpan(head.Length));
@@ -771,15 +1161,15 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
     /// </summary>
     private static List<(ViewState State, bool Clamp)> CandidateStates(EscapeContext context, ReadOnlySpan<char> window)
     {
-        List<(ViewState State, bool Clamp)> states = [];
+        var states = context.CandidateStates;
+        states.Clear();
         if (!context.Has || context.AllText)
             return states;
-        var previous = context.Text;
         void Add(int h, bool clamp, List<(ViewState State, bool Clamp)> states)
         {
             foreach (var record in context.States)
             {
-                var state = record.StateAt(previous, h);
+                var state = record.StateAt(context.Text, h);
                 if (state == ViewState.Start)
                     continue;
                 // Also when this matcher had nothing pending: the redactor may hold the window for a reason of its own (a
@@ -797,18 +1187,19 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         }
         if (context.Pending < 0)
         {
-            Add(previous.Length, clamp: true, states);
+            Add(context.Text.Length, clamp: true, states);
             return states;
         }
-        foreach (var h in Continuations(previous, window, context.Pending))
+        List<int> continuations = [];
+        Continuations(context.Text, window, context.Pending, continuations);
+        foreach (var h in continuations)
             Add(h, clamp: false, states);
         return states;
     }
 
     /// <summary>Every <c>h</c> in <c>[0, maxH]</c> with <c>previous[h..]</c> a prefix of <paramref name="window"/> (the prefix function of the window over the previous window).</summary>
-    private static List<int> Continuations(string previous, ReadOnlySpan<char> window, int maxH)
+    private static void Continuations(ReadOnlySpan<char> previous, ReadOnlySpan<char> window, int maxH, List<int> result)
     {
-        List<int> result = [];
         var table = ArrayPool<int>.Shared.Rent(Math.Max(1, window.Length));
         try
         {
@@ -839,8 +1230,40 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         {
             ArrayPool<int>.Shared.Return(table, clearArray: true);
         }
-        return result;
     }
+
+    /// <summary>Brief T80, item 4, for tests: this thread's heads of the last window, every count written out, in order.</summary>
+    internal List<string> HeadsOfLastWindow()
+    {
+        List<string> heads = [];
+        foreach (var range in _escape.Value!.Heads)
+            for (var count = range.Lo; count <= range.Hi; count++)
+                heads.Add(range.At(count));
+        return heads;
+    }
+
+    /// <summary>
+    /// Brief T80, item 5, for tests: runs once the window is in this thread's context (its buffers), before the call returns;
+    /// a throw there leaves nothing of the window behind.
+    /// </summary>
+    internal Action? AfterWindowKept { get; set; }
+
+    /// <summary>Brief T80, item 5, for tests: the buffers of this thread's context as they are when called (also after <c>Dispose</c>).</summary>
+    internal Func<IEnumerable<char[]>> ThisThreadsBuffers()
+    {
+        var context = _escape.Value!;
+        return context.Buffers;
+    }
+
+    /// <summary>Brief T80, item 3R, for tests: this thread's stripped window and buffer of the gate's prefix hashes, as they are when called.</summary>
+    internal (Func<char[]> Stripped, Func<ulong[]> Prefix) ThisThreadsGateBuffers()
+    {
+        var context = _escape.Value!;
+        return (() => context.StrippedBuffer, () => context.GatePrefix);
+    }
+
+    /// <summary>Brief T80, item 3R, for tests: runs when the gate has opened for a window, before its readings (a reading that throws there).</summary>
+    internal Action? AfterGateOpened { get; set; }
 
     /// <summary>Disposes the raw matcher and the decoded copy, and clears every thread's escape state.</summary>
     public void Dispose()
@@ -874,7 +1297,7 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         public int Length;
 
         /// <summary>The pair of states before raw index <paramref name="h"/> of <paramref name="window"/>, the text this decoded.</summary>
-        public ViewState StateAt(string window, int h)
+        public ViewState StateAt(ReadOnlySpan<char> window, int h)
         {
             var code = Codes[h];
             var outer = EscapeView.StateFromCode(window, Start.Outer, h, code);
@@ -914,38 +1337,175 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         }
     }
 
-    /// <summary>D3: one thread's previous window, its start states with their state codes, and its last hold.</summary>
+    /// <summary>
+    /// D3: one thread's previous window, its start states with their state codes, and its last hold. Brief T80, item 5: the
+    /// window is kept in a buffer of its own, reused (the part a shorter window no longer uses zeroed, the whole buffer when it
+    /// grows, all of it in <see cref="Clear"/>), with the lists and buffers of the readings, so that a window without escapes
+    /// costs no allocation.
+    /// </summary>
     private sealed class EscapeContext
     {
-        public string Text = "";
+        private char[] _text = new char[256];
+        private int _length;
+        private char[] _at = new char[64];
+        // Brief T80, item 3R: the stripped window and the buffer of its prefix hashes (FingerprintScanner.MayHold zeroes what
+        // it writes there); both zero between windows.
+        private char[] _stripped = new char[256];
+        private int _strippedLength;
+        public ulong[] GatePrefix = new ulong[257];
+
+        /// <summary>The last window.</summary>
+        public ReadOnlySpan<char> Text => _text.AsSpan(0, _length);
+
         public bool Has, Gated, AllText = true;
         public int Pending = -1;
         public List<DecodedView> States = [];
 
         /// <summary>#672: what was printed right before the window (<see cref="BlockView.Head"/>), in each way the window may go on from the last.</summary>
-        public List<string> Heads = [""];
+        public List<HeadRange> Heads = [HeadRange.Single("")];
 
-        public void Replace(ReadOnlySpan<char> window, List<DecodedView> states, List<string> heads, bool allText, bool gated)
+        /// <summary>The heads of the window being read, which become <see cref="Heads"/> when it is kept.</summary>
+        public List<HeadRange> NextHeads = [];
+
+        // Reused by the readings of one window (never two at once: one thread's).
+        public readonly List<int> Continuations = [];
+        public readonly List<(ViewState State, bool Clamp)> CandidateStates = [];
+        public readonly List<StreamMatch> Hits = [];
+        public readonly HashSet<(int Start, int Length, string Label)> Reported = [];
+        public readonly List<BlockView.Line> Lines = [];
+        public readonly List<int> Indents = [];
+        public readonly List<BlockView.Group> Groups = [];
+        public readonly List<HeadRange> Current = [], Next = [];
+        public readonly HeadSet HeadSet = new(), Normaliser = new();
+        private readonly BlockView.HeadBuffer _head = new();
+
+        /// <summary>
+        /// The heads seen, each with its range of one count (<see cref="HeadRange.Of"/>), so that a head seen before costs no
+        /// string. A head holds a line's shape only (its spaces, <c>- </c>s and header end) and blank lines, nothing of its text.
+        /// </summary>
+        private readonly Dictionary<string, HeadRange> _seen = new(StringComparer.Ordinal);
+
+        private const int MaxSeen = 4096;
+
+        /// <summary>
+        /// <paramref name="window"/> without CR, LF, space and tab, in the context's buffer (grown when short, the old one zeroed),
+        /// valid until <see cref="ClearStripped"/>.
+        /// </summary>
+        public ReadOnlySpan<char> Strip(ReadOnlySpan<char> window)
         {
-            Clear();
-            Text = window.ToString();
+            if (_stripped.Length < window.Length)
+            {
+                Array.Clear(_stripped);
+                _stripped = new char[Math.Max(window.Length, 2 * _stripped.Length)];
+            }
+            var n = 0;
+            foreach (var c in window)
+                if (!SecretVariants.IsStrippedWhitespace(c))
+                    _stripped[n++] = c;
+            _strippedLength = n;
+            return _stripped.AsSpan(0, n);
+        }
+
+        /// <summary>For tests: the stripped window's buffer.</summary>
+        public char[] StrippedBuffer => _stripped;
+
+        /// <summary>Zeroes the stripped window.</summary>
+        public void ClearStripped()
+        {
+            _stripped.AsSpan(0, _strippedLength).Clear();
+            _strippedLength = 0;
+        }
+
+        /// <summary>
+        /// The head of <paramref name="count"/> of <paramref name="range"/>, valid until the next call. A longer head's end stays in
+        /// the buffer until <see cref="Clear"/>: a head holds a line's shape only, nothing of its text (<see cref="_seen"/>).
+        /// </summary>
+        public ReadOnlySpan<char> At(HeadRange range, int count) => range.At(count, ref _at);
+
+        /// <summary>The head of <paramref name="count"/> of <paramref name="range"/> followed by <paramref name="text"/>, as a range of one count.</summary>
+        public HeadRange Carry(HeadRange range, int count, ReadOnlySpan<char> text)
+        {
+            var head = _head.Head(At(range, count), text);
+            var lookup = _seen.GetAlternateLookup<ReadOnlySpan<char>>();
+            if (lookup.TryGetValue(head, out var known))
+                return known;
+            if (_seen.Count >= MaxSeen)
+                _seen.Clear();
+            var key = head.ToString();
+            return _seen[key] = HeadRange.Of(key);
+        }
+
+        /// <summary>
+        /// Keeps <paramref name="window"/> as the last one, with <see cref="NextHeads"/> as its heads and <paramref name="states"/>
+        /// (none when null). <paramref name="afterKept"/> is the test seam; a throw from it leaves the context cleared.
+        /// </summary>
+        public void Replace(ReadOnlySpan<char> window, List<DecodedView>? states, bool allText, bool gated, Action? afterKept)
+        {
+            ReturnStates();
+            Keep(window);
             Has = true;
-            States = states;
-            Heads = heads;
+            if (states is not null)
+                States = states;
+            (Heads, NextHeads) = (NextHeads, Heads);
+            NextHeads.Clear();
             AllText = allText;
             Gated = gated;
+            Pending = -1;
+            if (afterKept is null)
+                return;
+            try
+            {
+                afterKept();
+            }
+            catch
+            {
+                Clear();
+                throw;
+            }
         }
 
         public void Clear()
         {
-            foreach (var record in States)
-                record.Return();
-            States = [];
-            Heads = [""];
-            Text = "";
+            ReturnStates();
+            Heads.Clear();
+            Heads.Add(HeadRange.Single(""));
+            NextHeads.Clear();
+            _text.AsSpan(0, _length).Clear();
+            _length = 0;
+            Array.Clear(_at);
+            _seen.Clear();
+            _head.Clear();
+            ClearStripped();
+            Array.Clear(GatePrefix);
+            Hits.Clear();
+            Reported.Clear();
             Has = Gated = false;
             AllText = true;
             Pending = -1;
+        }
+
+        /// <summary>For tests: every buffer that holds text of the output, or did.</summary>
+        public IEnumerable<char[]> Buffers() => [_text, _at, _stripped, .. _head.Buffers];
+
+        private void ReturnStates()
+        {
+            foreach (var record in States)
+                record.Return();
+            States.Clear();
+        }
+
+        /// <summary>The window into the text buffer: the part a shorter one no longer uses zeroed, the old buffer when it grows.</summary>
+        private void Keep(ReadOnlySpan<char> window)
+        {
+            if (window.Length > _text.Length)
+            {
+                Array.Clear(_text);
+                _text = new char[Math.Max(window.Length, 2 * _text.Length)];
+            }
+            else if (window.Length < _length)
+                _text.AsSpan(window.Length, _length - window.Length).Clear();
+            window.CopyTo(_text);
+            _length = window.Length;
         }
     }
 }

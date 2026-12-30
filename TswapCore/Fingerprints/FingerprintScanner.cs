@@ -75,6 +75,21 @@ public sealed class FingerprintScanner
     // Brief T79, for tests only (null otherwise): called in Confirm before each HMAC, so that a test can make a scan throw
     // after it has written part of its state.
     private readonly Action? _beforeHmac;
+    // Brief T80 (#686), item 1R: the white-space gate, null when there are no free entries or one has no partner (an unknown kind).
+    private readonly Gate? _gate;
+
+    /// <summary>
+    /// Brief T80 (#686): the (length, rolling hash) of every free entry's whitespace-stripped partner (each spelling's own),
+    /// their distinct lengths ascending, and a bitset of their own, sized as <see cref="_filter"/> is. A match is confirmed
+    /// against <see cref="Entries"/> only, never with an HMAC: it says that a reading may find a hit, not that there is one.
+    /// </summary>
+    private sealed class Gate
+    {
+        public required HashSet<(int Length, ulong Hash)> Entries { get; init; }
+        public required int[] Lengths { get; init; }
+        public required ulong[] Filter { get; init; }
+        public required int Shift { get; init; }
+    }
 
     [Flags]
     private enum Classes : byte
@@ -97,7 +112,8 @@ public sealed class FingerprintScanner
         (int, int)[] freeShapes,
         Dictionary<(string, bool), bool>? isShort,
         bool vectors,
-        Action? beforeHmac)
+        Action? beforeHmac,
+        HashSet<(int, ulong)> gate)
     {
         _keys = keys;
         _vectors = vectors;
@@ -112,6 +128,19 @@ public sealed class FingerprintScanner
         _filterShift = 64 - BitOperations.Log2((uint)bits);
         foreach (var (length, hash) in candidates.Keys)
             SetFilter(length, hash);
+        // Brief T80: a gate only where every free shape has a partner; none without free entries.
+        if (freeShapes.Length > 0 && freeShapes.All(f => f.Item2 > 0))
+        {
+            var gateBits = (int)Math.Clamp(BitOperations.RoundUpToPowerOf2((ulong)Math.Max(1, gate.Count) * FilterBitsPerEntry), MinFilterBits, MaxFilterBits);
+            var gateFilter = new ulong[gateBits / 64];
+            var gateShift = 64 - BitOperations.Log2((uint)gateBits);
+            foreach (var (length, hash) in gate)
+            {
+                var i = FilterIndex(length, hash, gateShift);
+                gateFilter[i >> 6] |= 1UL << (i & 63);
+            }
+            _gate = new Gate { Entries = gate, Lengths = [.. gate.Select(e => e.Item1).Distinct().Order()], Filter = gateFilter, Shift = gateShift };
+        }
 
         int Longest(Classes c) => runLengths.Where(r => (r.Item2 & c) != 0).Select(r => r.Item1).DefaultIfEmpty(0).Max();
         _capWhitespaceFree = RoundUp(Longest(Classes.WhitespaceFree));
@@ -141,6 +170,9 @@ public sealed class FingerprintScanner
     /// <c>\r</c>). 0 for an empty index.
     /// </summary>
     public int MaxRawLength { get; }
+
+    /// <summary>Brief T80, for tests: whether the scanner has a gate.</summary>
+    internal bool HasGate => _gate is not null;
 
     /// <summary>Brief T79, for tests: the bits of the (length, hash) bitset.</summary>
     internal int FilterBitCount => _filter.Length * 64;
@@ -173,6 +205,7 @@ public sealed class FingerprintScanner
         Dictionary<(int, ulong), List<Candidate>> candidates = [];
         Dictionary<int, Classes> runLengths = [];
         HashSet<(int, int)> freeShapes = [];
+        HashSet<(int, ulong)> gateEntries = [];
         Dictionary<(string, bool), bool>? isShort = shortValues == ShortValueMatching.WholeToken ? [] : null;
         foreach (var (name, isPrevious, set) in sets)
         {
@@ -210,6 +243,9 @@ public sealed class FingerprintScanner
                     case VariantKind.Plain:
                         var whitespace = entry.Length - stripped!.Length;
                         freeShapes.Add((entry.Length, whitespace > 0 ? whitespace : -1));
+                        // Brief T80: every reading of a free entry's value holds its partner, in one piece, in the stripped text.
+                        if (whitespace > 0)
+                            gateEntries.Add((stripped.Length, stripped.RollingHash));
                         break;
                     default:
                         // A kind this build doesn't know: tried at every start, nothing pruned.
@@ -226,7 +262,8 @@ public sealed class FingerprintScanner
             [.. freeShapes.OrderBy(f => f.Item1).ThenBy(f => f.Item2)],
             isShort,
             vectors,
-            beforeHmac);
+            beforeHmac,
+            gateEntries);
 
         static void AddRun(Dictionary<int, Classes> runs, int length, Classes c) =>
             runs[length] = runs.GetValueOrDefault(length) | c;
@@ -774,10 +811,44 @@ public sealed class FingerprintScanner
     /// </summary>
     private void TryStarts(ReadOnlySpan<char> text, ulong[] prefix, ulong power, int length, int first, int last, FoundHits found)
     {
+        var sink = new ConfirmSink(this, text, found);
+        TryStarts(prefix, _filter, _filterShift, power, length, first, last, ref sink);
+    }
+
+    /// <summary>What <see cref="TryStarts{TSink}"/> does with a window the bitset has; true stops the loop (brief T80).</summary>
+    private interface IStartSink
+    {
+        bool Hit(int start, int length, ulong hash);
+    }
+
+    /// <summary>A bitset hit of the raw text goes on to <see cref="Confirm"/>; the loop goes on.</summary>
+    private readonly ref struct ConfirmSink(FingerprintScanner scanner, ReadOnlySpan<char> text, FoundHits found) : IStartSink
+    {
+        private readonly ReadOnlySpan<char> _text = text;
+
+        public bool Hit(int start, int length, ulong hash)
+        {
+            scanner.Confirm(_text.Slice(start, length), hash, start, length, found);
+            return false;
+        }
+    }
+
+    /// <summary>A bitset hit of the stripped text is a gate match if the gate's entries have it; the first one stops the loop.</summary>
+    private readonly struct GateSink(HashSet<(int Length, ulong Hash)> entries) : IStartSink
+    {
+        public bool Hit(int start, int length, ulong hash) => entries.Contains((length, hash));
+    }
+
+    /// <summary>
+    /// The loop of <see cref="TryStarts(ReadOnlySpan{char}, ulong[], ulong, int, int, int, FoundHits)"/> over any prefix hashes
+    /// and bitset (brief T80: also the stripped text's, with the gate's bitset); <paramref name="sink"/> gets each window the
+    /// bitset has, and returns true to stop. Returns whether it was stopped.
+    /// </summary>
+    private bool TryStarts<TSink>(ulong[] prefix, ulong[] filter, int shift, ulong power, int length, int first, int last, ref TSink sink)
+        where TSink : IStartSink, allows ref struct
+    {
         if (first > last)
-            return;
-        var filter = _filter;
-        var shift = _filterShift;
+            return false;
         var mixed = (ulong)length * LengthMix;
         var ends = prefix.AsSpan(length, last + 1);
         var starts = prefix.AsSpan(0, last + 1);
@@ -814,8 +885,8 @@ public sealed class FingerprintScanner
                     {
                         var h = hashes[lane];
                         var i = (int)(((h ^ mixed) * IndexMix) >> shift);
-                        if ((filter[i >> 6] & (1UL << (i & 63))) != 0)
-                            Confirm(text.Slice(s + lane, length), h, s + lane, length, found);
+                        if ((filter[i >> 6] & (1UL << (i & 63))) != 0 && sink.Hit(s + lane, length, h))
+                            return true;
                     }
                 }
             }
@@ -830,9 +901,10 @@ public sealed class FingerprintScanner
             var hash = ends[s] + RollingHash.Modulus - Multiply(starts[s], power);
             if (hash >= RollingHash.Modulus) hash -= RollingHash.Modulus;
             var i = (int)(((hash ^ mixed) * IndexMix) >> shift);
-            if ((filter[i >> 6] & (1UL << (i & 63))) != 0)
-                Confirm(text.Slice(s, length), hash, s, length, found);
+            if ((filter[i >> 6] & (1UL << (i & 63))) != 0 && sink.Hit(s, length, hash))
+                return true;
         }
+        return false;
     }
 
     /// <summary>
@@ -1139,8 +1211,10 @@ public sealed class FingerprintScanner
     private const ulong LengthMix = 0x9E3779B97F4A7C15UL, IndexMix = 0xBF58476D1CE4E5B9UL;
 
     /// <summary>The bitset's index of (length, hash): the top bits of the product, as many as the bitset needs.</summary>
-    private int FilterIndex(int length, ulong hash) =>
-        (int)(((hash ^ ((ulong)length * LengthMix)) * IndexMix) >> _filterShift);
+    private int FilterIndex(int length, ulong hash) => FilterIndex(length, hash, _filterShift);
+
+    private static int FilterIndex(int length, ulong hash, int shift) =>
+        (int)(((hash ^ ((ulong)length * LengthMix)) * IndexMix) >> shift);
 
     private void SetFilter(int length, ulong hash)
     {
@@ -1152,6 +1226,56 @@ public sealed class FingerprintScanner
     {
         var i = FilterIndex(length, hash);
         return (_filter[i >> 6] & (1UL << (i & 63))) != 0;
+    }
+
+    // ── the white-space gate (brief T80, item 1R) ─────────────────────────────────────
+
+    /// <summary>
+    /// Brief T80 (#686): whether a reading of white space (a fold, a block's indentation, a line-ending view) of some text may
+    /// hold a value with white space, asked of that text without its CR, LF, space and tab (<paramref name="stripped"/>): such a
+    /// value's every reading has its stripped partner there in one piece. <see cref="WhiteSpaceGate.No"/> without a search when
+    /// there are no free entries; <see cref="WhiteSpaceGate.Always"/> when one has no partner (an unknown kind); else
+    /// <see cref="WhiteSpaceGate.Match"/> at the first window of all of <paramref name="stripped"/> whose (length, hash) is a
+    /// partner's, <see cref="WhiteSpaceGate.No"/> when none is. Nothing is kept: <paramref name="prefix"/> is the caller's buffer
+    /// for the prefix hashes (grown here when short, the old one zeroed), and the part written is zeroed before this returns.
+    /// </summary>
+    public WhiteSpaceGate MayHold(ReadOnlySpan<char> stripped, ref ulong[] prefix)
+    {
+        if (_freeShapes.Length == 0)
+            return WhiteSpaceGate.No;
+        var gate = _gate;
+        if (gate is null)
+            return WhiteSpaceGate.Always;
+        var n = stripped.Length;
+        if (n < gate.Lengths[0])
+            return WhiteSpaceGate.No;
+        if (prefix is null || prefix.Length < n + 1)
+        {
+            if (prefix is not null)
+                Array.Clear(prefix);
+            prefix = new ulong[Math.Max(n + 1, 2 * (prefix?.Length ?? 0))];
+        }
+        var b = _keys.RollingBase;
+        try
+        {
+            prefix[0] = 0;
+            for (var i = 0; i < n; i++)
+                prefix[i + 1] = MultiplyAdd(prefix[i], b, stripped[i]);
+            var sink = new GateSink(gate.Entries);
+            foreach (var length in gate.Lengths)
+            {
+                if (length > n)
+                    break;
+                if (TryStarts(prefix, gate.Filter, gate.Shift, RollingHash.Power(b, length), length, 0, n - length, ref sink))
+                    return WhiteSpaceGate.Match;
+            }
+            return WhiteSpaceGate.No;
+        }
+        finally
+        {
+            // Derived from the output and the key: nothing of them stays in the caller's buffer.
+            prefix.AsSpan(0, n + 1).Clear();
+        }
     }
 
     // ── character classes ────────────────────────────────────────────────────────────
@@ -1179,4 +1303,17 @@ public sealed class FingerprintScanner
     }
 
     private static int RoundUp(int value) => value <= 0 ? 0 : (value + Quantum - 1) / Quantum * Quantum;
+}
+
+/// <summary>Brief T80 (#686): what <see cref="FingerprintScanner.MayHold"/> says of a stripped text.</summary>
+public enum WhiteSpaceGate
+{
+    /// <summary>No reading of white space can hold a value of this scanner's.</summary>
+    No,
+
+    /// <summary>A value's stripped partner (or a hash collision with one) is in the text: the readings must run.</summary>
+    Match,
+
+    /// <summary>The scanner can't tell (an entry of a kind it doesn't know): the readings must run.</summary>
+    Always,
 }

@@ -46,6 +46,8 @@ internal sealed class FingerprintStreamMatcher : IStreamMatcher, IDisposable
     private readonly FingerprintScanner _scanner;
     private readonly FingerprintScanner? _discarded;
     private readonly (string Text, string Label)[] _shortForms;
+    // Brief T80, item 3R: the short forms with white space, without it (forms of white space only left out), for MayHold.
+    private readonly string[] _strippedShortForms;
     // Brief T39 (#341), after T30's amendment A2: how much each class of short forms holds back at most,
     // forms without whitespace and forms with it, each rounded up to a multiple of 256 like the scanner's
     // caps, never a figure derived exactly from a value's length (0: no short forms of that class).
@@ -62,6 +64,7 @@ internal sealed class FingerprintStreamMatcher : IStreamMatcher, IDisposable
         _discarded = discarded;
         _discardedState = discarded is null ? null : new(() => [], trackAllValues: true);
         _shortForms = shortForms is null ? [] : [.. shortForms.Where(f => f.Key.Length > 0).Select(f => (f.Key, f.Value))];
+        _strippedShortForms = StrippedForms(_shortForms.Select(f => f.Text));
         var longest = _shortForms.Length == 0 ? 0 : _shortForms.Max(f => f.Text.Length);
         // Per class, at least its longest short form is held (an occurrence ending at the window's end waits
         // there for its right neighbour): RoundUp(longest + 1) - 1, which is RoundUp(longest) - 1 unless
@@ -110,6 +113,7 @@ internal sealed class FingerprintStreamMatcher : IStreamMatcher, IDisposable
         _discarded = other._discarded;
         _discardedState = _discarded is null ? null : new(() => [], trackAllValues: true);
         _shortForms = other._shortForms;
+        _strippedShortForms = other._strippedShortForms;
         _shortHoldWhitespaceFree = other._shortHoldWhitespaceFree;
         _shortHoldWithWhitespace = other._shortHoldWithWhitespace;
         MaxMatchLength = other.MaxMatchLength;
@@ -240,6 +244,28 @@ internal sealed class FingerprintStreamMatcher : IStreamMatcher, IDisposable
     /// as <c>FingerprintScanner.IsWhitespace</c>). The class of a short form and the trailing run read this one set.
     /// </summary>
     private static bool IsWhitespace(char c) => SecretVariants.IsStrippedWhitespace(c);
+
+    /// <summary>
+    /// Brief T80 (#686), item 3R: whether a reading that changes only white space of a text may hold a value or short form of
+    /// this matcher, asked of the text without CR, LF, space and tab: either scanner's <see cref="WhiteSpaceGate.Match"/> or
+    /// <see cref="WhiteSpaceGate.Always"/>, or a short form with white space whose stripped text is in <paramref name="stripped"/>.
+    /// <paramref name="prefix"/> is the caller's buffer for the prefix hashes (<see cref="FingerprintScanner.MayHold"/>).
+    /// </summary>
+    public bool MayHold(ReadOnlySpan<char> stripped, ref ulong[] prefix)
+    {
+        if (_scanner.MayHold(stripped, ref prefix) != WhiteSpaceGate.No)
+            return true;
+        if (_discarded is not null && _discarded.MayHold(stripped, ref prefix) != WhiteSpaceGate.No)
+            return true;
+        foreach (var form in _strippedShortForms)
+            if (stripped.IndexOf(form, StringComparison.Ordinal) >= 0)
+                return true;
+        return false;
+    }
+
+    /// <summary>Brief T80: the forms with white space, without it; one of white space only strips to nothing and is left out (it would always match).</summary>
+    internal static string[] StrippedForms(IEnumerable<string> forms) =>
+        [.. forms.Where(f => f.Any(IsWhitespace)).Select(f => string.Concat(f.Where(c => !IsWhitespace(c)))).Where(f => f.Length > 0).Distinct()];
 
     /// <summary>The start of the trailing run of characters other than whitespace (the text's length when it ends in whitespace).</summary>
     private static int TrailingNonWhitespace(ReadOnlySpan<char> text)

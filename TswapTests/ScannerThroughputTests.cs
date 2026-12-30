@@ -47,6 +47,8 @@ public sealed class ScannerThroughputTests(ITestOutputHelper output)
             ("200 on one line", Values(rng, 200, 16, 64, 0)),
             ("200, and 1 of several lines", Values(rng, 200, 16, 64, 1)),
             ("200, and 10 of several lines", Values(rng, 200, 16, 64, 10)),
+            // Brief T80, item 2.
+            ("200, and 40 of several lines", Values(rng, 200, 16, 64, 40)),
         ];
         output.WriteLine($"{Chunk}-character chunks, {Rounds} rounds of {Round.TotalMilliseconds:0} ms each after {WarmUpRounds} of warm-up, taking turns; " +
                          "million characters per second (median), bytes allocated per chunk");
