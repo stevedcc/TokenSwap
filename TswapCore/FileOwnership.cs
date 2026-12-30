@@ -274,7 +274,7 @@ public sealed class DirectoryOwnerMatcher(IUnixOwnership? ownership = null, Time
     }
 
     private static readonly System.Text.RegularExpressions.Regex OrphanTempFile =
-        new(@"\.[0-9A-F]{12}\.tmp$", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1));
+        new(@"\.[0-9A-F]{12}\.tmp\z", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1));
 
     /// <summary>
     /// Fix round 1 (C, GLM M-7): temp files of this writer (<c>&lt;name&gt;.&lt;12 hex&gt;.tmp</c>)

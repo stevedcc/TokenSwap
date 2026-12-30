@@ -22,6 +22,7 @@ public sealed class VersionedInterpreterTests
     [InlineData("bash", "bash-5.2", "-c", "echo {{x}}")]
     [InlineData("node", "node_22", "-e", "1", "{{x}}")]
     [InlineData("node", "node-22-alpha1", "-e", "1", "{{x}}")]
+    [InlineData("perl", "perl5.42.3trc1", "-e", "1", "{{x}}")]
     [InlineData("node", "node-22-rc-1", "-e", "1", "{{x}}")]
     [InlineData("node", "node-22:1", "-e", "1", "{{x}}")]
     [InlineData("python", "docker.io/python-3.12:1@sha256:0123", "-c", "1", "{{x}}")]
@@ -40,6 +41,12 @@ public sealed class VersionedInterpreterTests
     [InlineData("node", "nice", "-n", "5", "node-22", "-e", "1", "{{x}}")]
     [InlineData("node", "sudo", "node-22:1", "-e", "1", "{{x}}")]
     [InlineData("lua", "timeout", "5", "lua5.4", "-e", "1", "{{x}}")]
+    // An option tswap can't explain may take the next word: any later word may be the program.
+    [InlineData("node", "bwrap", "--ro-bind", "/", "/", "node-22", "-e", "1", "{{x}}")]
+    [InlineData("node", "bwrap", "--ro-bind", "/", "/", "node-22:1", "-e", "1", "{{x}}")]
+    [InlineData("node", "exec", "-a", "foo", "node-22", "-e", "1", "{{x}}")]
+    [InlineData("perl", "valgrind", "--suppressions", "/tmp/s", "perl5.42.3", "-e", "1", "{{x}}")]
+    [InlineData("node", "firejail", "--profile", "/tmp/p", "node-22", "-e", "1", "{{x}}")]
     [InlineData("ruby", "find", ".", "-exec", "ruby3.3", "-e", "1", "{{x}}", ";")]
     public void BehindAWrapper_Too(string program, params string[] command) =>
         Assert.Equal(program, Validation.GetBlockedInvocation(command)?.Program);
@@ -61,6 +68,9 @@ public sealed class VersionedInterpreterTests
     [InlineData("ansible", "node-1", "-e", "{{x}}")]
     [InlineData("r2", "-e", "x", "{{x}}")]
     [InlineData("cmd2", "-c", "{{x}}")]
+    [InlineData("python3-config", "--cflags", "{{x}}")]
+    [InlineData("python3.12-config", "--cflags", "{{x}}")]
+    [InlineData("strace", "kubectl", "drain", "node-1", "--token", "{{x}}")]
     [InlineData("docker", "run", "img", "node-22", "-e", "1", "{{x}}")] // docs/security-model.md
     [InlineData("curl", "-e", "x", "node-1:9100", "{{x}}")]
     [InlineData("node-exporter", "-e", "{{x}}")]

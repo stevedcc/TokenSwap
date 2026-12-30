@@ -2558,10 +2558,10 @@ public static class Validation
         [.. OwnOptionWords(program, args, 0, args.Count).Select(o => o.Word)];
 
     // The same version as the broker's FamilyVersion takes (a build's letter, a distribution's suffix), and also a v and an
-    // alpha, beta or rc without a dash. Longer names aren't read: the pattern's cost grows with the square of the length.
+    // alpha, beta or rc without a dash; python3-config is a program of its own. Longer names aren't read: the pattern's cost grows with the square of the length.
     private const int MaxVersionedName = 64;
     private static readonly Regex VersionSuffix =
-        new(@"^(?<name>.*?)(?<sep>[-_]?)v?[0-9][0-9._]*([dmtu]|(alpha|beta|rc)[0-9.]*)?(-[a-z0-9._-]+)?\z", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+        new(@"^(?<name>.*?)(?<sep>[-_]?)v?[0-9][0-9._]*[dmtu]?((alpha|beta|rc)[0-9.]*)?(-(?!config\z)[a-z0-9._-]+)?\z", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
     // #491: the interpreter a name with a version in it stands for (node-22, perl5.42.3, lua5.4, luajit-2.1.0-beta3), or null.
     // R's needs the separator (R-4.3), since r2 is another program; so is cmd2, and cmd has no such name.
@@ -2569,12 +2569,12 @@ public static class Validation
         name.Length <= MaxVersionedName && !IsInterpreter(name) && VersionSuffix.Match(name) is { Success: true } m && m.Groups["name"].Value is var plain
         && IsInterpreter(plain) && !plain.Equals("cmd", StringComparison.OrdinalIgnoreCase) && (plain.Length > 1 || m.Groups["sep"].Length > 0) ? plain : null;
 
-    // #491: argv with such a name replaced by the interpreter's own where a program stands (ProgramPositions), and only there:
+    // #491: argv with such a name replaced by the interpreter's own where a program stands or may stand (FileProgramPositions), and only there:
     // node-1 is a common name of a machine ('kubectl drain node-1').
     private static IReadOnlyList<string> WithoutVersions(IReadOnlyList<string> argv)
     {
         List<string>? copy = null;
-        foreach (var position in ProgramPositions(argv))
+        foreach (var position in FileProgramPositions(argv).Keys)
             if ((VersionedInterpreter(ProgramName(argv[position])) ?? VersionedInterpreter(ImageName(argv[position]))) is { } plain) // node-22:1, as node:22
                 (copy ??= [.. argv])[position] = plain;
         return copy ?? argv;

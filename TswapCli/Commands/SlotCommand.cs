@@ -489,7 +489,7 @@ public sealed partial class SlotCommand : ICliCommand
 
     /// <summary>#504: <c>slot accept</c>'s refusal of an approve file of another vault than the folder this machine uses.</summary>
     internal const string ApproveOfAnotherVaultText =
-        "This approve file is for another vault than the vault folder this machine uses. Nothing was changed. To join " +
+        "This approve file is for another vault than the vault folder this machine uses (its vault id, keyring version or k differs). Nothing was changed. To join " +
         "that vault, name its folder with --vault-dir; to add this machine to the vault it uses, have its request approved on " +
         "a machine that uses the same one.";
 
@@ -939,8 +939,9 @@ public sealed partial class SlotCommand : ICliCommand
                 "The shared folder's keyring");
         // #504: the folder this machine already uses, too; the save would refuse it only after the hardware was used and
         // the approve file's vault-password file written there.
-        else if (targetStore is not null && owner.FileExists(targetStore.KeyringFile)
-                 && !targetStore.ReadKeyring().VaultId.AsSpan().SequenceEqual(vaultId))
+        // As RequireSameVault does, the format version and k count too.
+        else if (targetStore is not null && owner.FileExists(targetStore.KeyringFile) && targetStore.ReadKeyring() is var own
+                 && (!own.VaultId.AsSpan().SequenceEqual(vaultId) || own.FormatVersion != approve.KeyringFormatVersion || own.K != approve.K))
             throw new TswapException(ApproveOfAnotherVaultText);
         var hasVaultPasswordData = false;
         var (approveVaultPassword, passwordFile) = CheckAcceptVaultPasswords(

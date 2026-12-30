@@ -220,6 +220,7 @@ public sealed class NamesPatternTests : IDisposable
         ["a\\b"],
         ["a b"],
         ["k8s-*", "x.y"],
+        ["k8s-*\n"],
     ];
 
     [Theory]

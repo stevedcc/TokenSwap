@@ -62,7 +62,7 @@ public sealed partial class NamesCommand : ICliCommand
         }
     }
 
-    [GeneratedRegex("^[A-Za-z0-9_*?-]+$")]
+    [GeneratedRegex(@"^[A-Za-z0-9_*?-]+\z")]
     private static partial Regex PatternShape();
 
     /// <summary>
