@@ -20,6 +20,10 @@ public sealed class VersionedInterpreterTests
     [InlineData("tclsh", "tclsh86t.exe")]
     [InlineData("irb", "irb3.3", "s.rb", "{{x}}")]
     [InlineData("bash", "bash-5.2", "-c", "echo {{x}}")]
+    [InlineData("node", "node_22", "-e", "1", "{{x}}")]
+    [InlineData("python", "python3.13d", "-c", "print('{{x}}')")]
+    [InlineData("perl", "perl-5.42.0rc1", "-e", "1", "{{x}}")]
+    [InlineData("php", "php8.3-debian", "-r", "echo '{{x}}';")]
     [InlineData("python", "python-3.12", "-c", "print('{{x}}')")]
     [InlineData("gawk", "gawk-5.1.0", "BEGIN { print }", "{{x}}")]
     [InlineData("R", "R-4.3", "-e", "print('{{x}}')")]
@@ -27,12 +31,20 @@ public sealed class VersionedInterpreterTests
         Assert.Equal(program, Validation.GetBlockedInvocation(command)?.Program);
 
     [Theory]
-    [InlineData("sudo", "perl5.42.3", "-e", "print '{{x}}'")]
-    [InlineData("nice", "-n", "5", "node-22", "-e", "1", "{{x}}")]
-    [InlineData("timeout", "5", "env", "A=b", "lua5.4", "-e", "1", "{{x}}")]
-    [InlineData("find", ".", "-exec", "ruby3.3", "-e", "1", "{{x}}", ";")]
-    public void BehindAWrapper_Too(params string[] command) =>
-        Assert.NotNull(Validation.GetBlockedInvocation(command));
+    [InlineData("perl", "sudo", "perl5.42.3", "-e", "print '{{x}}'")]
+    [InlineData("node", "nice", "-n", "5", "node-22", "-e", "1", "{{x}}")]
+    [InlineData("lua", "timeout", "5", "lua5.4", "-e", "1", "{{x}}")]
+    [InlineData("ruby", "find", ".", "-exec", "ruby3.3", "-e", "1", "{{x}}", ";")]
+    public void BehindAWrapper_Too(string program, params string[] command) =>
+        Assert.Equal(program, Validation.GetBlockedInvocation(command)?.Program);
+
+    [Fact]
+    public void AVeryLongName_CostsNothing()
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        Assert.Null(Validation.GetBlockedInvocation([new string('1', 80_000) + "x", "{{x}}"]));
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), watch.Elapsed.ToString()); // minutes without the limit
+    }
 
     [Theory]
     [InlineData("node-22", "s.js", "{{x}}")]
@@ -42,6 +54,7 @@ public sealed class VersionedInterpreterTests
     [InlineData("mytool", "node-1", "-e", "{{x}}")]
     [InlineData("ansible", "node-1", "-e", "{{x}}")]
     [InlineData("r2", "-e", "x", "{{x}}")]
+    [InlineData("cmd2", "-c", "{{x}}")]
     [InlineData("node-exporter", "-e", "{{x}}")]
     [InlineData("sha256", "-c", "{{x}}")]
     public void AScript_AMachinesName_OrAnotherProgram_IsAllowed(params string[] command) =>
