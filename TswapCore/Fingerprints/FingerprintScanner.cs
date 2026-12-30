@@ -1,5 +1,9 @@
 using System.Buffers;
 using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.X86;
 using System.Security.Cryptography;
 
 namespace TswapCore.Fingerprints;
@@ -49,11 +53,14 @@ namespace TswapCore.Fingerprints;
 public sealed class FingerprintScanner
 {
     private const int Quantum = 256;
-    private const int FilterBits = 1 << 20;
+    // Brief T79 (#686): the bitset has at least 64 bits per (length, hash) entry, between 2^15 bits (4 KiB) and 2^20.
+    private const int MinFilterBits = 1 << 15, MaxFilterBits = 1 << 20, FilterBitsPerEntry = 64;
 
     private readonly FingerprintKeys _keys;
     private readonly Dictionary<(int Length, ulong Hash), Candidate[]> _candidates;
-    private readonly ulong[] _filter = new ulong[FilterBits / 64];
+    private readonly ulong[] _filter;
+    // FilterIndex takes the top log2(bits) bits of a 64-bit product.
+    private readonly int _filterShift;
     // Pruned classes: distinct lengths ascending, each with the classes that have an entry that long.
     private readonly (int Length, Classes Classes)[] _runLengths;
     // Free entries: distinct (length, whitespace count); a count of -1 means any (an unknown kind).
@@ -61,6 +68,13 @@ public sealed class FingerprintScanner
     private readonly int _capWhitespaceFree, _capBase64, _capBase64Url, _capFree, _maxFreeWhitespace;
     // Brief T30: null in Anywhere mode; in WholeToken mode, whether each value version (name, previous) is short.
     private readonly Dictionary<(string Name, bool IsPrevious), bool>? _short;
+    // Brief T79, step 4: whether TryStarts may take four starts at a time (where AVX2 is there); false only in tests.
+    private readonly bool _vectors;
+    // Whether some entry is whitespace-only (TryFoldedWhitespaceRun has work).
+    private readonly bool _hasWhitespaceOnly;
+    // Brief T79, for tests only (null otherwise): called in Confirm before each HMAC, so that a test can make a scan throw
+    // after it has written part of its state.
+    private readonly Action? _beforeHmac;
 
     [Flags]
     private enum Classes : byte
@@ -74,20 +88,28 @@ public sealed class FingerprintScanner
         WhitespaceOnly = 8,
     }
 
-    private sealed record Candidate(string Name, bool IsPrevious, VariantKind Kind, byte[] Hmac);
+    internal sealed record Candidate(string Name, bool IsPrevious, VariantKind Kind, byte[] Hmac);
 
     private FingerprintScanner(
         FingerprintKeys keys,
         Dictionary<(int, ulong), Candidate[]> candidates,
         (int, Classes)[] runLengths,
         (int, int)[] freeShapes,
-        Dictionary<(string, bool), bool>? isShort)
+        Dictionary<(string, bool), bool>? isShort,
+        bool vectors,
+        Action? beforeHmac)
     {
         _keys = keys;
+        _vectors = vectors;
+        _beforeHmac = beforeHmac;
         _short = isShort;
         _candidates = candidates;
         _runLengths = runLengths;
         _freeShapes = freeShapes;
+        _hasWhitespaceOnly = runLengths.Any(r => (r.Item2 & Classes.WhitespaceOnly) != 0);
+        var bits = (int)Math.Clamp(BitOperations.RoundUpToPowerOf2((ulong)Math.Max(1, candidates.Count) * FilterBitsPerEntry), MinFilterBits, MaxFilterBits);
+        _filter = new ulong[bits / 64];
+        _filterShift = 64 - BitOperations.Log2((uint)bits);
         foreach (var (length, hash) in candidates.Keys)
             SetFilter(length, hash);
 
@@ -120,6 +142,9 @@ public sealed class FingerprintScanner
     /// </summary>
     public int MaxRawLength { get; }
 
+    /// <summary>Brief T79, for tests: the bits of the (length, hash) bitset.</summary>
+    internal int FilterBitCount => _filter.Length * 64;
+
     /// <summary>#543: whether some indexed value holds white space, so it may be printed folded over lines.</summary>
     public bool HasValuesWithWhitespace => _capFree > 0;
 
@@ -132,7 +157,15 @@ public sealed class FingerprintScanner
     /// </summary>
     public static FingerprintScanner Build(
         IEnumerable<(string Name, bool IsPrevious, FingerprintSet Set)> sets, FingerprintKeys keys,
-        ShortValueMatching shortValues = ShortValueMatching.Anywhere)
+        ShortValueMatching shortValues = ShortValueMatching.Anywhere) => Build(sets, keys, shortValues, vectors: true);
+
+    /// <summary>
+    /// Brief T79, for tests: <paramref name="vectors"/> false keeps the scanner to its scalar loop (step 4);
+    /// <paramref name="beforeHmac"/> is called before each HMAC a scan computes (a test's way to make a scan throw part-way).
+    /// </summary>
+    internal static FingerprintScanner Build(
+        IEnumerable<(string Name, bool IsPrevious, FingerprintSet Set)> sets, FingerprintKeys keys,
+        ShortValueMatching shortValues, bool vectors, Action? beforeHmac = null)
     {
         ArgumentNullException.ThrowIfNull(sets);
         ArgumentNullException.ThrowIfNull(keys);
@@ -191,7 +224,9 @@ public sealed class FingerprintScanner
             candidates.ToDictionary(kv => kv.Key, kv => kv.Value.ToArray()),
             [.. runLengths.OrderBy(kv => kv.Key).Select(kv => (kv.Key, kv.Value))],
             [.. freeShapes.OrderBy(f => f.Item1).ThenBy(f => f.Item2)],
-            isShort);
+            isShort,
+            vectors,
+            beforeHmac);
 
         static void AddRun(Dictionary<int, Classes> runs, int length, Classes c) =>
             runs[length] = runs.GetValueOrDefault(length) | c;
@@ -206,18 +241,61 @@ public sealed class FingerprintScanner
     /// point <see cref="PendingFrom(ReadOnlySpan{char}, ScanState?)"/> returned for it. A streaming redactor's next
     /// window usually starts with a part of it (its held end); what the two have in common (compared as text; without a
     /// trailing <c>\r</c>) is neither hashed nor scanned again, but for its last <see cref="MaxRawLength"/> characters (#547). Not thread-safe: one per stream (the stream matcher keeps one per thread).
-    /// It holds the last window's text, i.e. output, until the next scan replaces it.
+    /// It holds the last window's text, i.e. output, until the next scan replaces it. Brief T79 (#686): in buffers of its own,
+    /// reused from window to window, with the lists of the scan, so that a scan with a state allocates nothing; what a
+    /// shorter window leaves unused is zeroed, and <see cref="Clear"/> zeroes everything (as does a scan that throws).
     /// </summary>
     public sealed class ScanState
     {
-        internal string Text = "";
+        // Brief T79 (#686): the last window's text, prefix hashes and whitespace counts live in buffers of the state's own,
+        // reused from window to window: what a shorter window leaves unused is zeroed, a buffer that grows is zeroed before
+        // it is let go, and Clear zeroes them all. Each holds output, or values derived from it and the key.
+        private char[] _text = [];
+        private int _length;
         internal ulong[] Prefix = [];
+        internal int PrefixUsed;
         internal int[] Counts = [];
+        internal int CountsUsed;
+        // The last scan's hits, and the list the next one fills (they swap), with the scan's other lists: reused, so a scan
+        // with a state allocates nothing for them.
         internal List<ScanHit> Hits = [];
+        internal List<ScanHit> Spare = [];
+        internal readonly FoundHits Found = new();
+        internal readonly Dictionary<(int Start, string Name, bool IsPrevious, VariantKind Kind, int EntryLength), int> First = [];
+        internal readonly List<ScanHit> Unique = [];
         internal int Pending = -1;
 
         /// <summary>#547, for tests: the first start the last scan walked.</summary>
         internal int WalkedFrom;
+
+        /// <summary>The last window's text.</summary>
+        internal ReadOnlySpan<char> Text => _text.AsSpan(0, _length);
+
+        /// <summary>Brief T79, for tests: the whole of each buffer, and the number of hits kept.</summary>
+        internal ReadOnlySpan<char> TextBuffer => _text;
+
+        internal ReadOnlySpan<ulong> PrefixBuffer => Prefix;
+
+        internal ReadOnlySpan<int> CountsBuffer => Counts;
+
+        internal int HitCount => Hits.Count + Spare.Count + Found.Items.Count + Unique.Count + First.Count;
+
+        /// <summary>Keeps <paramref name="text"/> as the last window: copied into the buffer, the rest of it zeroed.</summary>
+        internal void SetText(ReadOnlySpan<char> text)
+        {
+            if (_text.Length < text.Length)
+            {
+                _text.AsSpan().Clear();
+                _text = new char[Grown(_text.Length, text.Length)];
+            }
+            text.CopyTo(_text);
+            if (_length > text.Length)
+                _text.AsSpan(text.Length, _length - text.Length).Clear();
+            _length = text.Length;
+        }
+
+        /// <summary>A new buffer's size: at least <paramref name="needed"/>, and at least twice the old one, so that it grows rarely.</summary>
+        internal static int Grown(int old, int needed) => Math.Max(needed, (int)Math.Min(Array.MaxLength, 2L * old));
 
         /// <summary>
         /// #547: where the next window is expected to start in the last one, when another matcher holds more than the
@@ -225,15 +303,22 @@ public sealed class FingerprintScanner
         /// </summary>
         public void ExpectFrom(int start) => Pending = start;
 
-        /// <summary>Forgets the last window (its text and arrays), so nothing of the output stays behind.</summary>
+        /// <summary>Forgets the last window (its text and arrays, all zeroed), so nothing of the output stays behind.</summary>
         public void Clear()
         {
-            if (Prefix.Length > 0) ArrayPool<ulong>.Shared.Return(Prefix);
-            if (Counts.Length > 0) ArrayPool<int>.Shared.Return(Counts);
-            Text = "";
-            Prefix = [];
-            Counts = [];
-            Hits = [];
+            _text.AsSpan().Clear();
+            _length = 0;
+            Prefix.AsSpan().Clear();
+            PrefixUsed = 0;
+            Counts.AsSpan().Clear();
+            CountsUsed = 0;
+            Hits.Clear();
+            Spare.Clear();
+            Found.Items.Clear();
+            Found.View = 0;
+            Found.Offset = 0;
+            First.Clear();
+            Unique.Clear();
             Pending = -1;
         }
     }
@@ -255,82 +340,113 @@ public sealed class FingerprintScanner
     public void Scan(ReadOnlySpan<char> text, List<FingerprintHit> hits, ScanState? state)
     {
         ArgumentNullException.ThrowIfNull(hits);
-        var b = _keys.RollingBase;
-        if (text.Length == 0 || _candidates.Count == 0)
-            return;
-
-        // The carried part: what this window has in common with the previous one, read from where this one starts in it.
-        // #547: that is the pending point, or the previous window's start when another matcher held all of it; the text
-        // is compared, so a wrong guess costs a scan and never a hit. Brief T65 (#434): a \r at the end of it is never
-        // carried: what follows it decides it (it may be the \r of a \r\n, which a view hit ending at it took for a
-        // whole line break).
-        int origin = 0, carried = 0;
-        if (state is { Text.Length: > 0 })
+        // Brief T79 (#686): a scan without a state works in a state of its own, cleared at the end.
+        ScanState? own = null;
+        try
         {
-            carried = Common(text, state.Text);
-            // Never from right after a \r, which this window doesn't have: a view hit there may have begun with the \n that
-            // the \r\n view writes after a lone \r, and a \n that followed it was half of one break.
-            if (state.Pending > 0 && state.Pending < state.Text.Length && state.Text[state.Pending - 1] != '\r'
-                && Common(text, state.Text.AsSpan(state.Pending)) is var other && other > carried)
-                (origin, carried) = (state.Pending, other);
+            var b = _keys.RollingBase;
+            if (text.Length == 0 || _candidates.Count == 0)
+                return;
+
+            // The carried part: what this window has in common with the previous one, read from where this one starts in it.
+            // #547: that is the pending point, or the previous window's start when another matcher held all of it; the text
+            // is compared, so a wrong guess costs a scan and never a hit. Brief T65 (#434): a \r at the end of it is never
+            // carried: what follows it decides it (it may be the \r of a \r\n, which a view hit ending at it took for a
+            // whole line break).
+            int origin = 0, carried = 0;
+            if (state is not null && state.Text.Length > 0)
+            {
+                var previous = state.Text;
+                carried = Common(text, previous);
+                // Never from right after a \r, which this window doesn't have: a view hit there may have begun with the \n that
+                // the \r\n view writes after a lone \r, and a \n that followed it was half of one break.
+                if (state.Pending > 0 && state.Pending < previous.Length && previous[state.Pending - 1] != '\r'
+                    && Common(text, previous[state.Pending..]) is var other && other > carried)
+                    (origin, carried) = (state.Pending, other);
+            }
+            var held = origin + carried;
+
+            // #547: a hit that isn't carried ends at or after carried and is at most MaxRawLength long, so no start before this
+            // can give one; the starts before it are not walked again. A \r just before it is walked too: the views read
+            // what follows a \r by it.
+            var from = Math.Max(0, carried - MaxRawLength);
+            if (from > 0 && text[from - 1] == '\r')
+                from--;
+            if (state is not null)
+                state.WalkedFrom = from;
+
+            ScanCore(text, hits, state ?? (own = new ScanState()), b, origin, carried, held, from);
         }
-        var held = origin + carried;
+        catch
+        {
+            // Never half written: whatever threw (the keys disposed, before or in the middle of the scan), the next scan
+            // with this state starts as a fresh one would.
+            state?.Clear();
+            own?.Clear();
+            throw;
+        }
+        own?.Clear();
 
         static int Common(ReadOnlySpan<char> text, ReadOnlySpan<char> previous)
         {
             var common = text.CommonPrefixLength(previous);
             return common > 0 && previous[common - 1] == '\r' ? common - 1 : common;
         }
+    }
 
-        // #547: a hit that isn't carried ends at or after carried and is at most MaxRawLength long, so no start before this
-        // can give one; the starts before it are not walked again. A \r just before it is walked too: the views read
-        // what follows a \r by it.
-        var from = Math.Max(0, carried - MaxRawLength);
-        if (from > 0 && text[from - 1] == '\r')
-            from--;
-        if (state is not null)
-            state.WalkedFrom = from;
+    private void ScanCore(ReadOnlySpan<char> text, List<FingerprintHit> hits, ScanState work, ulong b, int origin, int carried, int held, int from)
+    {
+        var n = text.Length;
+        var found = work.Found;
+        found.View = 0;
+        found.Offset = 0;
+        var items = work.Spare;
+        items.Clear();
+        found.Items = items;
 
-        var found = new FoundHits();
-        var prefix = ArrayPool<ulong>.Shared.Rent(text.Length + 1);
-        var counts = _freeShapes.Length > 0 ? ArrayPool<int>.Shared.Rent(text.Length + 1) : null;
-        var handedOver = false;
-        try
+        // Hashes and counts keep the previous window's origin: a window's hash and count are differences, so any common
+        // origin gives the same values. The carried part moves to the front of the state's own arrays.
+        var prefix = Carry(ref work.Prefix, ref work.PrefixUsed, origin, carried, n + 1);
+        var counts = _freeShapes.Length > 0 ? Carry(ref work.Counts, ref work.CountsUsed, origin, carried, n + 1) : null;
+        if (counts is null && work.CountsUsed > 0)
         {
-            if (carried > 0)
-            {
-                // Hashes and counts keep the previous window's origin: a window's hash and count are
-                // differences, so any common origin gives the same values.
-                state!.Prefix.AsSpan(origin, carried + 1).CopyTo(prefix);
-                if (counts is not null)
-                    state.Counts.AsSpan(origin, carried + 1).CopyTo(counts);
-                // A hit of a view that writes line breaks anew (2 and up) may end with a \r it wrote before the \n that
-                // comes next, so one that ends at held is not carried: the view is scanned again there and finds it if it
-                // still holds.
-                foreach (var hit in state.Hits)
-                    if (hit.Hit.Start >= origin && hit.Hit.Start + hit.Hit.Length is var end && (hit.View >= 2 ? end < held : end <= held))
-                        found.Items.Add(hit with { Hit = hit.Hit with { Start = hit.Hit.Start - origin } });
-            }
-            else
-            {
-                prefix[0] = 0;
-                if (counts is not null) counts[0] = 0;
-            }
-            for (var i = carried; i < text.Length; i++)
-                prefix[i + 1] = Reduce((UInt128)prefix[i] * b + text[i]);
-            if (counts is not null)
-                for (var i = carried; i < text.Length; i++)
-                    counts[i + 1] = counts[i] + (IsWhitespace(text[i]) ? 1 : 0);
+            work.Counts.AsSpan(0, work.CountsUsed).Clear();
+            work.CountsUsed = 0;
+        }
+        if (carried > 0)
+        {
+            // A hit of a view that writes line breaks anew (2 and up) may end with a \r it wrote before the \n that
+            // comes next, so one that ends at held is not carried: the view is scanned again there and finds it if it
+            // still holds.
+            foreach (var hit in work.Hits)
+                if (hit.Start >= origin && hit.Start + hit.Length is var end && (hit.View >= 2 ? end < held : end <= held))
+                    items.Add(hit with { Start = hit.Start - origin });
+        }
+        else
+        {
+            prefix[0] = 0;
+            if (counts is not null) counts[0] = 0;
+        }
+        for (var i = carried; i < n; i++)
+            prefix[i + 1] = MultiplyAdd(prefix[i], b, text[i]);
+        if (counts is not null)
+            for (var i = carried; i < n; i++)
+                counts[i + 1] = counts[i] + (IsWhitespace(text[i]) ? 1 : 0);
 
-            // Each hit carries its view's index: 0 raw, 1 folded (the whitespace-run hits of TryFoldedWhitespaceRun
-            // too), 2 unfolded, 3 every break as \n, 4 as \r\n, 5 as \r (brief T65, #434), the order they are scanned.
-            if (_runLengths.Length > 0)
-                ScanRuns(text, prefix, b, from, carried, found);
-            if (_freeShapes.Length > 0)
+        // Each hit carries its view's index: 0 raw, 1 folded (the whitespace-run hits of TryFoldedWhitespaceRun
+        // too), 2 unfolded, 3 every break as \n, 4 as \r\n, 5 as \r (brief T65, #434), the order they are scanned.
+        if (_runLengths.Length > 0)
+            ScanRuns(text, prefix, b, from, carried, found);
+        if (_freeShapes.Length > 0)
+        {
+            found.View = 0;
+            // The powers of the base are derived from the key: on the stack or in a pooled array, cleared before it goes back.
+            var count = _freeShapes.Length;
+            ulong[]? rentedPowers = count <= StackPowers ? null : ArrayPool<ulong>.Shared.Rent(count);
+            var powers = (rentedPowers is null ? stackalloc ulong[StackPowers] : rentedPowers).Slice(0, count);
+            try
             {
-                found.View = 0;
-                Span<ulong> powers = _freeShapes.Length <= 64 ? stackalloc ulong[_freeShapes.Length] : new ulong[_freeShapes.Length];
-                for (var k = 0; k < powers.Length; k++)
+                for (var k = 0; k < count; k++)
                     powers[k] = RollingHash.Power(b, _freeShapes[k].Length);
                 ScanFree(text, prefix, counts!, powers, from, carried, found);
                 var viewed = text[from..];
@@ -352,28 +468,22 @@ public sealed class FingerprintScanner
                     ScanView(viewed, view: 5, b, powers, done, found);
                 found.Offset = 0;
             }
-
-            if (state is not null)
+            finally
             {
-                state.Clear();
-                state.Text = text.ToString();
-                state.Prefix = prefix;
-                state.Counts = counts ?? [];
-                state.Hits = found.Items;
-                handedOver = true;
-            }
-        }
-        finally
-        {
-            // Unless the state took them, the arrays go back (also when the scan threw).
-            if (!handedOver)
-            {
-                ArrayPool<ulong>.Shared.Return(prefix);
-                if (counts is not null) ArrayPool<int>.Shared.Return(counts);
+                powers.Clear();
+                if (rentedPowers is not null)
+                    ArrayPool<ulong>.Shared.Return(rentedPowers);
             }
         }
 
-        if (found.Items.Count == 0)
+        // The window and its hits are the state's now; the last window's hit list is the next scan's to fill.
+        work.SetText(text);
+        work.Pending = -1;
+        work.Spare = work.Hits;
+        work.Spare.Clear();
+        work.Hits = items;
+
+        if (items.Count == 0)
             return;
 
         // Brief T65 (#434): one hit per raw start and candidate (start, name, previous, kind and entry length), the
@@ -382,27 +492,69 @@ public sealed class FingerprintScanner
         // The view order is load-bearing: for abc def-gh\r in x: abc def-gh\n the unfolded view gives (3, 10) and the
         // \r view (3, 11); the unfolded one is kept, so run keeps the line feed as redact does
         // (FingerprintScannerTests.Scan_LineEndings_ExactlyOneHit).
-        var unique = found.Items.Count == 1 ? found.Items : EarliestViews(found.Items);
-        List<FingerprintHit> deduplicated = [.. unique.Select(static h => h.Hit)];
-        deduplicated.Sort(FingerprintHit.ScanOrder);
+        var unique = work.Unique;
+        unique.Clear();
+        if (items.Count == 1)
+            unique.Add(items[0]);
+        else
+            EarliestViews(items, work.First, unique);
+        CollectionsMarshal.AsSpan(unique).Sort(ScanOrder);
         // Brief T30: the state keeps the hits before this filter (a carried one is filtered again against the next window,
-        // where its right neighbour may be known); the filter runs before the equal-span dedupe.
-        var kept = deduplicated;
-        if (_short is not null)
+        // where its right neighbour may be known); the filter runs before the equal-span dedupe. Of hits with an equal span,
+        // the first kept is reported.
+        int lastStart = -1, lastLength = -1;
+        foreach (var hit in unique)
         {
-            kept = new List<FingerprintHit>(deduplicated.Count);
-            foreach (var hit in deduplicated)
-                if (!(_short.TryGetValue((hit.Name, hit.IsPrevious), out var isShort) && isShort)
-                    || TokenBoundary.IsDelimited(text, hit.Start, hit.Length))
-                    kept.Add(hit);
-        }
-        for (var i = 0; i < kept.Count; i++)
-        {
-            if (i > 0 && kept[i].Start == kept[i - 1].Start && kept[i].Length == kept[i - 1].Length)
+            if (_short is not null && _short.TryGetValue((hit.Candidate.Name, hit.Candidate.IsPrevious), out var isShort) && isShort
+                && !TokenBoundary.IsDelimited(text, hit.Start, hit.Length))
                 continue;
-            hits.Add(kept[i]);
+            if (hit.Start == lastStart && hit.Length == lastLength)
+                continue;
+            (lastStart, lastLength) = (hit.Start, hit.Length);
+            hits.Add(new FingerprintHit(hit.Candidate.Name, hit.Candidate.IsPrevious, hit.Candidate.Kind, hit.Start, hit.Length));
         }
+        unique.Clear();
     }
+
+    /// <summary>
+    /// The state's array of prefix hashes or counts, at least <paramref name="needed"/> long, with the carried
+    /// <paramref name="carried"/> + 1 values from <paramref name="origin"/> moved to its front. A buffer that grows is
+    /// zeroed before it is let go; of one that doesn't, what the new window won't use is zeroed.
+    /// </summary>
+    private static T[] Carry<T>(ref T[] buffer, ref int used, int origin, int carried, int needed) where T : struct
+    {
+        var old = buffer;
+        if (old.Length < needed)
+        {
+            var bigger = new T[ScanState.Grown(old.Length, needed)];
+            if (carried > 0)
+                old.AsSpan(origin, carried + 1).CopyTo(bigger);
+            old.AsSpan().Clear();
+            buffer = bigger;
+        }
+        else
+        {
+            if (carried > 0 && origin > 0)
+                old.AsSpan(origin, carried + 1).CopyTo(old);
+            if (used > needed)
+                old.AsSpan(needed, used - needed).Clear();
+        }
+        used = needed;
+        return buffer;
+    }
+
+    /// <summary>The order hits are reported in, <see cref="FingerprintHit.ScanOrder"/>'s on a found hit's fields.</summary>
+    private static readonly Comparison<ScanHit> ScanOrder = static (x, y) =>
+    {
+        var cmp = x.Start.CompareTo(y.Start);
+        if (cmp != 0) return cmp;
+        cmp = y.Length.CompareTo(x.Length);
+        if (cmp != 0) return cmp;
+        cmp = string.CompareOrdinal(x.Candidate.Name, y.Candidate.Name);
+        if (cmp != 0) return cmp;
+        cmp = x.Candidate.IsPrevious.CompareTo(y.Candidate.IsPrevious);
+        return cmp != 0 ? cmp : x.Candidate.Kind.CompareTo(y.Candidate.Kind);
+    };
 
     /// <summary>
     /// The smallest index from which an occurrence could still start in <paramref name="text"/> and end
@@ -465,46 +617,221 @@ public sealed class FingerprintScanner
 
     // ── scanning ─────────────────────────────────────────────────────────────────────
 
+    /// <summary>
+    /// The run classes over the raw text (view 0). Brief T79 (#686): it walks runs, then lengths, then starts. Each run of
+    /// whitespace is tried as before (its whitespace-only entries at every start, and folded on its own). In each maximal
+    /// run without whitespace, each stored length that fits is tried at every start when some whitespace-free entry has it,
+    /// and otherwise only at the starts inside the run's base64 or base64url runs that are at least that long (a start in
+    /// both kinds of run once). A window that ends by <paramref name="carried"/> was tried in the previous one, and no start
+    /// is before <paramref name="from"/>.
+    /// </summary>
     private void ScanRuns(ReadOnlySpan<char> text, ulong[] prefix, ulong b, int from, int carried, FoundHits found)
     {
         found.View = 0;
-        var powers = PowersOf(b, _runLengths.Select(r => r.Length));
-        var n = text.Length;
-        // The end of the current run of each class; recomputed when a start passes it.
-        int whitespaceFreeEnd = 0, base64End = 0, base64UrlEnd = 0, whitespaceEnd = 0;
-        for (var s = from; s < n; s++)
+        var count = _runLengths.Length;
+        // The powers of the base are derived from the key: they live for this call only, on the stack or in a pooled array
+        // that is cleared before it goes back.
+        ulong[]? rentedPowers = count <= StackPowers ? null : ArrayPool<ulong>.Shared.Rent(count);
+        var powers = (rentedPowers is null ? stackalloc ulong[StackPowers] : rentedPowers).Slice(0, count);
+        int[]? runs = null;
+        try
         {
-            if (IsWhitespace(text[s]))
+            for (var k = 0; k < count; k++)
+                powers[k] = RollingHash.Power(b, _runLengths[k].Length);
+            var n = text.Length;
+            for (var s = from; s < n;)
             {
-                if (whitespaceEnd <= s)
+                if (IsWhitespace(text[s]))
                 {
-                    whitespaceEnd = RunEnd(text, s, IsWhitespace);
-                    TryFoldedWhitespaceRun(text, s, whitespaceEnd, b, carried, found);
+                    var other = text[s..].IndexOfAnyExcept(Whitespace);
+                    var end = other < 0 ? n : s + other;
+                    TryFoldedWhitespaceRun(text, s, end, b, carried, found);
+                    for (; s < end; s++)
+                    {
+                        for (var k = 0; k < count && _runLengths[k].Length <= end - s; k++)
+                        {
+                            if ((_runLengths[k].Classes & Classes.WhitespaceOnly) != 0 && s + _runLengths[k].Length > carried)
+                                TryStarts(text, prefix, powers[k], _runLengths[k].Length, s, s, found);
+                        }
+                    }
+                    continue;
                 }
-                for (var k = 0; k < _runLengths.Length && _runLengths[k].Length <= whitespaceEnd - s; k++)
-                {
-                    if ((_runLengths[k].Classes & Classes.WhitespaceOnly) != 0 && s + _runLengths[k].Length > carried)
-                        Try(text, prefix, powers[k], s, _runLengths[k].Length, s, _runLengths[k].Length, found);
-                }
+                var space = text[s..].IndexOfAny(Whitespace);
+                var runEnd = space < 0 ? n : s + space;
+                ScanWhitespaceFreeRun(text, prefix, powers, s, runEnd, carried, ref runs, found);
+                s = runEnd;
+            }
+        }
+        finally
+        {
+            powers.Clear();
+            if (rentedPowers is not null)
+                ArrayPool<ulong>.Shared.Return(rentedPowers);
+            if (runs is not null)
+            {
+                runs.AsSpan().Clear();
+                ArrayPool<int>.Shared.Return(runs);
+            }
+        }
+    }
+
+    private const int StackPowers = 256;
+
+    /// <summary>
+    /// One run without whitespace, <c>[start, end)</c>, for every stored length that fits. <paramref name="runs"/> holds the
+    /// bounds of its base64 and base64url runs once a length needs them (rented once per scan, sized for the whole text).
+    /// </summary>
+    private void ScanWhitespaceFreeRun(ReadOnlySpan<char> text, ulong[] prefix, ReadOnlySpan<ulong> powers, int start, int end, int carried,
+        ref int[]? runs, FoundHits found)
+    {
+        var length = end - start;
+        // Each kind's runs as (start, end) pairs: at most one run per two characters, so length + 1 ints are enough.
+        var half = length + 1;
+        int base64Runs = -1, base64UrlRuns = 0;
+        for (var k = 0; k < _runLengths.Length; k++)
+        {
+            var (l, classes) = _runLengths[k];
+            if (l > length)
+                break;
+            var first = Math.Max(start, carried - l + 1);
+            if ((classes & Classes.WhitespaceFree) != 0)
+            {
+                TryStarts(text, prefix, powers[k], l, first, end - l, found);
                 continue;
             }
-            if (whitespaceFreeEnd <= s) whitespaceFreeEnd = RunEnd(text, s, IsWhitespaceFree);
-            if (base64End <= s) base64End = IsBase64(text[s]) ? RunEnd(text, s, IsBase64) : s;
-            if (base64UrlEnd <= s) base64UrlEnd = IsBase64Url(text[s]) ? RunEnd(text, s, IsBase64Url) : s;
-            int whitespaceFreeRun = whitespaceFreeEnd - s, base64Run = base64End - s, base64UrlRun = base64UrlEnd - s;
-
-            for (var k = 0; k < _runLengths.Length; k++)
+            var base64 = (classes & Classes.Base64) != 0;
+            var base64Url = (classes & Classes.Base64Url) != 0;
+            if (!base64 && !base64Url)
+                continue;
+            if (base64Runs < 0)
             {
-                var (length, classes) = _runLengths[k];
-                if (length > whitespaceFreeRun)
-                    break;
-                if (s + length <= carried)
-                    continue; // tried in the previous window; its hits are carried
-                if ((classes & Classes.WhitespaceFree) != 0
-                    || ((classes & Classes.Base64) != 0 && length <= base64Run)
-                    || ((classes & Classes.Base64Url) != 0 && length <= base64UrlRun))
-                    Try(text, prefix, powers[k], s, length, s, length, found);
+                runs ??= ArrayPool<int>.Shared.Rent(2 * (text.Length + 1));
+                base64Runs = FindRuns(text, start, end, Base64Chars, runs.AsSpan(0, half));
+                base64UrlRuns = FindRuns(text, start, end, Base64UrlChars, runs.AsSpan(half, half));
             }
+            // The starts of both kinds' runs at least l long, merged by start; a start in both is tried once.
+            var a = base64 ? runs.AsSpan(0, 2 * base64Runs) : [];
+            var u = base64Url ? runs.AsSpan(half, 2 * base64UrlRuns) : [];
+            var next = first;
+            int i = 0, j = 0;
+            while (true)
+            {
+                while (i < a.Length && a[i + 1] - a[i] < l) i += 2;
+                while (j < u.Length && u[j + 1] - u[j] < l) j += 2;
+                ReadOnlySpan<int> pick;
+                if (i < a.Length && (j >= u.Length || a[i] <= u[j]))
+                {
+                    pick = a.Slice(i, 2);
+                    i += 2;
+                }
+                else if (j < u.Length)
+                {
+                    pick = u.Slice(j, 2);
+                    j += 2;
+                }
+                else
+                    break;
+                var last = pick[1] - l;
+                var from = Math.Max(next, pick[0]);
+                if (from <= last)
+                {
+                    TryStarts(text, prefix, powers[k], l, from, last, found);
+                    next = last + 1;
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// The maximal runs of <paramref name="allowed"/> characters in <c>[start, end)</c> of <paramref name="text"/>, written
+    /// to <paramref name="bounds"/> as (start, end) pairs; returns how many.
+    /// </summary>
+    private static int FindRuns(ReadOnlySpan<char> text, int start, int end, SearchValues<char> allowed, Span<int> bounds)
+    {
+        var runs = 0;
+        for (var p = start; p < end;)
+        {
+            var at = text[p..end].IndexOfAny(allowed);
+            if (at < 0)
+                break;
+            var runStart = p + at;
+            var stop = text[runStart..end].IndexOfAnyExcept(allowed);
+            var runEnd = stop < 0 ? end : runStart + stop;
+            bounds[2 * runs] = runStart;
+            bounds[2 * runs + 1] = runEnd;
+            runs++;
+            p = runEnd;
+        }
+        return runs;
+    }
+
+    /// <summary>
+    /// Brief T79 (#686): the windows of <paramref name="length"/> at every start from <paramref name="first"/> to
+    /// <paramref name="last"/> (both included) of the raw text, hashed from prefix hashes and checked in the bitset; the rest
+    /// (<see cref="Confirm"/>) only on a bitset hit. Step 4: where AVX2 is there (<see cref="Avx2.IsSupported"/>), four
+    /// starts at a time, the product from 32-bit halves; elsewhere, and for the starts left over, the scalar loop, which
+    /// gives the same hashes (ScannerEquivalenceTests runs both).
+    /// </summary>
+    private void TryStarts(ReadOnlySpan<char> text, ulong[] prefix, ulong power, int length, int first, int last, FoundHits found)
+    {
+        if (first > last)
+            return;
+        var filter = _filter;
+        var shift = _filterShift;
+        var mixed = (ulong)length * LengthMix;
+        var ends = prefix.AsSpan(length, last + 1);
+        var starts = prefix.AsSpan(0, last + 1);
+        var s = first;
+        if (_vectors && Avx2.IsSupported && last - first + 1 >= Vector256<ulong>.Count)
+        {
+            // Four starts at a time: a·b^L mod p from 32-bit halves (vpmuludq), then the bitset per lane.
+            var modulus = Vector256.Create(RollingHash.Modulus);
+            var low32 = Vector256.Create(0xFFFF_FFFFUL);
+            var low29 = Vector256.Create((1UL << 29) - 1);
+            var p0 = Vector256.Create(power & 0xFFFF_FFFFUL);
+            var p1 = Vector256.Create(power >> 32);
+            Span<ulong> hashes = stackalloc ulong[4];
+            try
+            {
+                for (; s + 3 <= last; s += 4)
+                {
+                    var a = Vector256.Create(starts.Slice(s, 4));
+                    var e = Vector256.Create(ends.Slice(s, 4));
+                    var a0 = a & low32;
+                    var a1 = Vector256.ShiftRightLogical(a, 32);
+                    var ll = Avx2.Multiply(a0.AsUInt32(), p0.AsUInt32());
+                    var mid = Avx2.Multiply(a0.AsUInt32(), p1.AsUInt32()) + Avx2.Multiply(a1.AsUInt32(), p0.AsUInt32());
+                    var hh = Avx2.Multiply(a1.AsUInt32(), p1.AsUInt32());
+                    // a·b = hh·2^64 + mid·2^32 + ll, and 2^61 ≡ 1: 2^64 ≡ 8, mid·2^32 ≡ (mid >> 29) + (mid mod 2^29)·2^32.
+                    var sum = Vector256.ShiftLeft(hh, 3) + Vector256.ShiftRightLogical(mid, 29) + Vector256.ShiftLeft(mid & low29, 32)
+                              + (ll & modulus) + Vector256.ShiftRightLogical(ll, 61);
+                    var product = (sum & modulus) + Vector256.ShiftRightLogical(sum, 61);
+                    product -= Vector256.GreaterThanOrEqual(product, modulus) & modulus;
+                    var hash = e + modulus - product;
+                    hash -= Vector256.GreaterThanOrEqual(hash, modulus) & modulus;
+                    hash.CopyTo(hashes);
+                    for (var lane = 0; lane < 4; lane++)
+                    {
+                        var h = hashes[lane];
+                        var i = (int)(((h ^ mixed) * IndexMix) >> shift);
+                        if ((filter[i >> 6] & (1UL << (i & 63))) != 0)
+                            Confirm(text.Slice(s + lane, length), h, s + lane, length, found);
+                    }
+                }
+            }
+            finally
+            {
+                // The window hashes are derived from the output and the key: never left on the stack (also when Confirm throws).
+                hashes.Clear();
+            }
+        }
+        for (; s <= last; s++)
+        {
+            var hash = ends[s] + RollingHash.Modulus - Multiply(starts[s], power);
+            if (hash >= RollingHash.Modulus) hash -= RollingHash.Modulus;
+            var i = (int)(((hash ^ mixed) * IndexMix) >> shift);
+            if ((filter[i >> 6] & (1UL << (i & 63))) != 0)
+                Confirm(text.Slice(s, length), hash, s, length, found);
         }
     }
 
@@ -516,11 +843,31 @@ public sealed class FingerprintScanner
     private void TryFoldedWhitespaceRun(ReadOnlySpan<char> text, int start, int end, ulong b, int carried, FoundHits found)
     {
         var run = text[start..end];
-        if (!run.Contains("\r\n", StringComparison.Ordinal) || !_runLengths.Any(r => (r.Classes & Classes.WhitespaceOnly) != 0))
+        if (!_hasWhitespaceOnly || !run.Contains("\r\n", StringComparison.Ordinal))
             return;
-        Span<char> folded = run.Length <= 512 ? stackalloc char[run.Length] : new char[run.Length];
-        Span<int> rawStart = run.Length <= 512 ? stackalloc int[run.Length] : new int[run.Length];
-        Span<int> rawEnd = run.Length <= 512 ? stackalloc int[run.Length] : new int[run.Length];
+        // Long runs in pooled arrays, cleared before they go back (the folded one holds output).
+        char[]? rentedFolded = null;
+        int[]? rentedStart = null, rentedEnd = null;
+        Span<char> folded = run.Length <= 512 ? stackalloc char[run.Length] : (rentedFolded = ArrayPool<char>.Shared.Rent(run.Length)).AsSpan(0, run.Length);
+        Span<int> rawStart = run.Length <= 512 ? stackalloc int[run.Length] : (rentedStart = ArrayPool<int>.Shared.Rent(run.Length)).AsSpan(0, run.Length);
+        Span<int> rawEnd = run.Length <= 512 ? stackalloc int[run.Length] : (rentedEnd = ArrayPool<int>.Shared.Rent(run.Length)).AsSpan(0, run.Length);
+        try
+        {
+            TryFolded(run, start, folded, rawStart, rawEnd, b, carried, found);
+        }
+        finally
+        {
+            folded.Clear();
+            rawStart.Clear();
+            rawEnd.Clear();
+            if (rentedFolded is not null) ArrayPool<char>.Shared.Return(rentedFolded);
+            if (rentedStart is not null) ArrayPool<int>.Shared.Return(rentedStart);
+            if (rentedEnd is not null) ArrayPool<int>.Shared.Return(rentedEnd);
+        }
+    }
+
+    private void TryFolded(ReadOnlySpan<char> run, int start, Span<char> folded, Span<int> rawStart, Span<int> rawEnd, ulong b, int carried, FoundHits found)
+    {
         var m = 0;
         for (var i = 0; i < run.Length; i++)
         {
@@ -615,12 +962,21 @@ public sealed class FingerprintScanner
         }
         finally
         {
-            ArrayPool<char>.Shared.Return(written, clearArray: true);
+            // Brief T79: every rented array is cleared before it goes back: the view's text, its hashes, and what was read
+            // off the output (positions and counts).
+            written.AsSpan(0, capacity).Clear();
+            rawStart.AsSpan(0, capacity).Clear();
+            rawEnd.AsSpan(0, capacity).Clear();
+            counts.AsSpan(0, capacity + 1).Clear();
+            ArrayPool<char>.Shared.Return(written);
             ArrayPool<int>.Shared.Return(rawStart);
             ArrayPool<int>.Shared.Return(rawEnd);
             ArrayPool<int>.Shared.Return(counts);
             if (prefix is not null)
+            {
+                prefix.AsSpan(0, capacity + 1).Clear();
                 ArrayPool<ulong>.Shared.Return(prefix);
+            }
         }
     }
 
@@ -662,14 +1018,13 @@ public sealed class FingerprintScanner
         return -1;
     }
 
-    /// <summary>One hit per raw start and candidate, the earliest view's (the first found on a tie).</summary>
-    private static List<ScanHit> EarliestViews(List<ScanHit> hits)
+    /// <summary>One hit per raw start and candidate, the earliest view's (the first found on a tie), into <paramref name="unique"/>.</summary>
+    private static void EarliestViews(List<ScanHit> hits, Dictionary<(int, string, bool, VariantKind, int), int> first, List<ScanHit> unique)
     {
-        var first = new Dictionary<(int Start, string Name, bool IsPrevious, VariantKind Kind, int EntryLength), int>();
-        var unique = new List<ScanHit>(hits.Count);
+        first.Clear();
         foreach (var hit in hits)
         {
-            var key = (hit.Hit.Start, hit.Hit.Name, hit.Hit.IsPrevious, hit.Hit.Kind, hit.EntryLength);
+            var key = (hit.Start, hit.Candidate.Name, hit.Candidate.IsPrevious, hit.Candidate.Kind, hit.EntryLength);
             if (!first.TryGetValue(key, out var at))
             {
                 first[key] = unique.Count;
@@ -678,16 +1033,22 @@ public sealed class FingerprintScanner
             else if (hit.View < unique[at].View)
                 unique[at] = hit;
         }
-        return unique;
+        first.Clear();
     }
 
-    /// <summary>A found hit with the index of the view it was found in and its entry's length (brief T65, #434).</summary>
-    internal readonly record struct ScanHit(FingerprintHit Hit, int View, int EntryLength);
+    /// <summary>
+    /// A found hit: its candidate, raw span, the index of the view it was found in and its entry's length (brief T65, #434).
+    /// Brief T79: a struct, so that carrying it to the next window allocates nothing.
+    /// </summary>
+    internal readonly record struct ScanHit(Candidate Candidate, int Start, int Length, int View, int EntryLength);
 
-    /// <summary>The hits of one scan, and the view now being scanned (one per scan, so concurrent scans stay safe).</summary>
+    /// <summary>
+    /// The hits of one scan, and the view now being scanned (one per state, never in the scanner, so concurrent scans
+    /// stay safe).
+    /// </summary>
     internal sealed class FoundHits
     {
-        public List<ScanHit> Items { get; } = [];
+        public List<ScanHit> Items { get; set; } = [];
 
         public int View { get; set; }
 
@@ -695,30 +1056,41 @@ public sealed class FingerprintScanner
         public int Offset { get; set; }
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void Try(ReadOnlySpan<char> view, ulong[] prefix, ulong power, int start, int length, int hitStart, int hitLength, FoundHits found)
     {
         // The window's hash from prefix hashes: H[s+L] − H[s]·b^L, the same value as RollingHash.Of.
-        var hash = prefix[start + length] + RollingHash.Modulus - Reduce((UInt128)prefix[start] * power);
+        var hash = prefix[start + length] + RollingHash.Modulus - Multiply(prefix[start], power);
         if (hash >= RollingHash.Modulus) hash -= RollingHash.Modulus;
-        TryHash(view.Slice(start, length), hash, hitStart, hitLength, found);
+        if (FilterHas(length, hash))
+            Confirm(view.Slice(start, length), hash, hitStart, hitLength, found);
     }
 
     private void TryHash(ReadOnlySpan<char> window, ulong hash, int hitStart, int hitLength, FoundHits found)
     {
+        if (FilterHas(window.Length, hash))
+            Confirm(window, hash, hitStart, hitLength, found);
+    }
+
+    /// <summary>Brief T79 (#686): what follows a bitset hit (the dictionary, the surrogate check, the HMAC), kept out of the loops.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void Confirm(ReadOnlySpan<char> window, ulong hash, int hitStart, int hitLength, FoundHits found)
+    {
         var length = window.Length;
-        if (!FilterHas(length, hash) || !_candidates.TryGetValue((length, hash), out var candidates))
+        if (!_candidates.TryGetValue((length, hash), out var candidates))
             return;
         // A window that cuts a surrogate pair is never confirmed: UTF-8 is not injective on it.
         if (FingerprintIndex.SplitsASurrogatePair(window))
             return;
 
+        _beforeHmac?.Invoke();
         var mac = Fingerprinter.Hmac(window, _keys);
         try
         {
             foreach (var c in candidates)
             {
                 if (CryptographicOperations.FixedTimeEquals(mac, c.Hmac))
-                    found.Items.Add(new ScanHit(new FingerprintHit(c.Name, c.IsPrevious, c.Kind, found.Offset + hitStart, hitLength), found.View, length));
+                    found.Items.Add(new ScanHit(c, found.Offset + hitStart, hitLength, found.View, length));
             }
         }
         finally
@@ -731,21 +1103,44 @@ public sealed class FingerprintScanner
     {
         prefix[0] = 0;
         for (var i = 0; i < view.Length; i++)
-            prefix[i + 1] = Reduce((UInt128)prefix[i] * b + view[i]);
+            prefix[i + 1] = MultiplyAdd(prefix[i], b, view[i]);
     }
 
-    private static ulong[] PowersOf(ulong b, IEnumerable<int> lengths) => [.. lengths.Select(l => RollingHash.Power(b, l))];
-
-    /// <summary><c>x mod p</c> for <c>p = 2^61 − 1</c>, reduced as <see cref="RollingHash"/> does (inputs below 2^123).</summary>
-    private static ulong Reduce(UInt128 x)
+    /// <summary><c>a·b mod p</c> for <c>p = 2^61 − 1</c> and residues <c>a</c>, <c>b</c>, through <see cref="Math.BigMul(ulong, ulong, out ulong)"/>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ulong Multiply(ulong a, ulong b)
     {
-        var folded = (ulong)(x & RollingHash.Modulus) + (ulong)(x >> 61);
+        var high = Math.BigMul(a, b, out var low);
+        return Reduce(high, low);
+    }
+
+    /// <summary><c>(a·b + c) mod p</c>: one step of a prefix hash (<paramref name="c"/> a UTF-16 code unit).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ulong MultiplyAdd(ulong a, ulong b, char c)
+    {
+        var high = Math.BigMul(a, b, out var low);
+        var sum = low + c;
+        if (sum < low) high++;
+        return Reduce(high, sum);
+    }
+
+    /// <summary>
+    /// <c>x mod p</c> for <c>x = high·2^64 + low</c>, reduced as <see cref="RollingHash"/> does (inputs below 2^123):
+    /// <c>x &amp; p</c> is <c>low &amp; p</c>, and <c>x &gt;&gt; 61</c> is <c>high &lt;&lt; 3 | low &gt;&gt; 61</c>.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ulong Reduce(ulong high, ulong low)
+    {
+        var folded = (low & RollingHash.Modulus) + ((high << 3) | (low >> 61));
         folded = (folded & RollingHash.Modulus) + (folded >> 61);
         return folded >= RollingHash.Modulus ? folded - RollingHash.Modulus : folded;
     }
 
-    private static int FilterIndex(int length, ulong hash) =>
-        (int)(((hash ^ ((ulong)length * 0x9E3779B97F4A7C15UL)) * 0xBF58476D1CE4E5B9UL) >> 44);
+    private const ulong LengthMix = 0x9E3779B97F4A7C15UL, IndexMix = 0xBF58476D1CE4E5B9UL;
+
+    /// <summary>The bitset's index of (length, hash): the top bits of the product, as many as the bitset needs.</summary>
+    private int FilterIndex(int length, ulong hash) =>
+        (int)(((hash ^ ((ulong)length * LengthMix)) * IndexMix) >> _filterShift);
 
     private void SetFilter(int length, ulong hash)
     {
@@ -770,12 +1165,11 @@ public sealed class FingerprintScanner
 
     private static bool IsBase64Url(char c) => char.IsAsciiLetterOrDigit(c) || c is '-' or '_';
 
-    private static int RunEnd(ReadOnlySpan<char> text, int from, Func<char, bool> allowed)
-    {
-        var end = from;
-        while (end < text.Length && allowed(text[end])) end++;
-        return end;
-    }
+    private static readonly SearchValues<char> Whitespace = SearchValues.Create("\r\n \t");
+    private static readonly SearchValues<char> Base64Chars =
+        SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=");
+    private static readonly SearchValues<char> Base64UrlChars =
+        SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_");
 
     private static int TrailingRun(ReadOnlySpan<char> text, Func<char, bool> allowed)
     {
