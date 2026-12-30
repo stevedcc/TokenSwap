@@ -455,13 +455,13 @@ Limits:
   it may be dropped), and as a line break; and a doubled `'` both ways too, as one and as two (what a block means by it).
   A value whose lines have indentation of their own (a config file kept as a secret) is found in a `|` block as well (#672).
   Folding and escapes in one value are found together (#671): a double-quoted value that a YAML writer folded, and JSON
-  text inside a folded or quoted one. `redact`, `check` and the broker don't read output this way. After a
+  text inside a folded or quoted one. The other way round too (#675): YAML text inside a JSON string (`kubectl get
+  configmap -o json`), once or twice escaped, where the line breaks and the indentation are escapes. `redact`, `check` and the broker don't read output this way. After a
   value that ends in a line break, the next line's indentation may be masked with it. Not found: a value folded
   with no indentation (YAML at the top level), more than 256 characters of white space in one place (line breaks, the
   white space before them and the indentation after them),
-  indentation of the value's own in a `>` block that also folds lines, or in a block whose header (`|2-`) stands on a line
-  of its own, and YAML text with folded or indented values
-  inside a JSON or double-quoted string. When a value
+  indentation of the value's own in a `>` block that also folds lines, in a block whose header (`|2-`) stands on a line
+  of its own, or in YAML text inside a JSON string. When a value
   holds white space, `run` keeps back more of indented output than of other output, as it can't tell where one ends.
 - **A secret split between stdout and stderr** is not recognised when output is redirected
   (RedactingPty's pipe runner redacts each stream on its own).
