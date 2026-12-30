@@ -427,6 +427,8 @@ Limits:
   fewer.
 - **Escaped output** (since 0.3.5, brief T77, #528). `run` decodes JSON (RFC 8259) and YAML double-quoted escapes
   in the output, and YAML's escaped line breaks, before matching, for its own values and every fingerprinted value.
+  Since 0.4.1 also `\'` (Python's `repr`, PHP's `var_export`) and `\u{1b}` (Rust's `{:?}`, JavaScript, Swift), not octal
+  escapes (`\033`).
   Inside an escaped line break, a CR followed by a CR LF is read both ways: as two line breaks (a pipe), and as one
   (a terminal prints a program's CR LF that way); a value found in either reading is masked. The same goes for a line
   break that is escaped twice, below.

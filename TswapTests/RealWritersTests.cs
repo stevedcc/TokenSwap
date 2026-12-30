@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using RedactingPty;
 using TswapCli;
 using Xunit;
@@ -10,7 +11,8 @@ namespace TswapTests;
 
 /// <summary>
 /// #553: <c>run</c> masks a value however a real JSON or YAML writer prints it. The outputs are recorded
-/// (<c>Fixtures/writers/outputs.json</c>, made by <c>write.py</c> beside it, with the writers' versions); .NET's own writer runs here.
+/// (<c>outputs.json</c> and <c>outputs-more.json</c> in <c>Fixtures/writers</c>, made by the scripts there,
+/// with the writers' versions); .NET's own writer runs here.
 /// A failure names the value and the writer, never the text.
 /// </summary>
 public sealed class RealWritersTests
@@ -27,6 +29,16 @@ public sealed class RealWritersTests
         [("pem", "node util.inspect")] = "joins pieces of the text with + over lines",
         [("own-conf", "node util.inspect")] = "the same",
         [("own-lead", "go-yaml v3")] = "drops the value's first line break: another value",
+        [("own-allin", "yaml-cpp, literal")] = "writes no indentation indicator, so the first line's spaces are lost: another value",
+        [("own-allinnl", "yaml-cpp, literal")] = "the same",
+        // YAML 1.1 also breaks lines at NEL, LS and PS, and these writers indent the text after one.
+        [("unicodebreaks", "jackson yaml, few quotes")] = "indents after NEL, LS and PS",
+        [("unicodebreaks", "snakeyaml")] = "the same",
+        [("unicodebreaks", "snakeyaml, block")] = "the same",
+        [("unicodebreaks", "YamlDotNet")] = "the same",
+        [("unicodebreaks", "YamlDotNet, SingleQuoted")] = "the same",
+        [("unicodebreaks", "YamlDotNet, Literal")] = "the same",
+        [("unicodebreaks", "YamlDotNet, Folded")] = "the same",
     };
 
     private sealed record Output(string Value, string[] Writers, string Text);
@@ -34,9 +46,11 @@ public sealed class RealWritersTests
     private static Dictionary<string, string> Values() =>
         JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(Path.Combine(Folder, "values.json")))!;
 
-    private static List<Output> Recorded()
+    private static List<Output> Recorded() => [.. Recorded("outputs.json"), .. Recorded("outputs-more.json")];
+
+    private static List<Output> Recorded(string name)
     {
-        using var file = JsonDocument.Parse(File.ReadAllText(Path.Combine(Folder, "outputs.json")));
+        using var file = JsonDocument.Parse(File.ReadAllText(Path.Combine(Folder, name)));
         return [.. file.RootElement.GetProperty("outputs").EnumerateArray().Select(o => new Output(o.GetProperty("value").GetString()!,
             [.. o.GetProperty("writers").EnumerateArray().Select(w => w.GetString()!)], o.GetProperty("text").GetString()!))];
     }
@@ -130,7 +144,10 @@ public sealed class RealWritersTests
         HashSet<string> compared = [];
         foreach (var output in Recorded())
         {
-            Assert.True(MarksIn(output.Text).Count() == Marks.Length, $"{output.Value}: {output.Writers[0]}: a mark isn't in it");
+            // SnakeYAML and Symfony write a value with control characters as base64.
+            var binary = Regex.Match(output.Text, @"!!binary(?: \|-)?\s+(?<value>[A-Za-z0-9+/=]+)");
+            var text = binary.Success ? Encoding.UTF8.GetString(Convert.FromBase64String(binary.Groups["value"].Value)) : output.Text;
+            Assert.True(MarksIn(text).Count() == Marks.Length, $"{output.Value}: {output.Writers[0]}: a mark isn't in it");
             if (!output.Writers.Any(w => w.StartsWith("python json, ", StringComparison.Ordinal)))
                 continue;
             compared.Add(output.Value);

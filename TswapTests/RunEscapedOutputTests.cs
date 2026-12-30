@@ -109,13 +109,20 @@ public sealed class RunEscapedOutputTests : IDisposable
             char? simple = d switch
             {
                 '0' => (char)0, 'a' => (char)7, 'b' => (char)8, 't' or '\t' => (char)9, 'n' => (char)10, 'v' => (char)11,
-                'f' => (char)12, 'r' => (char)13, 'e' => (char)27, ' ' => ' ', '"' => '"', '/' => '/', '\\' => '\\',
+                'f' => (char)12, 'r' => (char)13, 'e' => (char)27, ' ' => ' ', '"' => '"', '\'' => '\'', '/' => '/', '\\' => '\\',
                 'N' => (char)0x85, '_' => (char)0xA0, 'L' => (char)0x2028, 'P' => (char)0x2029, _ => null,
             };
             if (simple is { } unit)
             {
                 sb.Append(unit);
                 i += 2;
+                continue;
+            }
+            if (d == 'u' && i + 2 < s.Length && s[i + 2] == '{' && s.IndexOf('}', i) is var close && close - i is > 3 and < 10
+                && s.AsSpan((i + 3)..close).ContainsAnyExcept("0123456789abcdefABCDEF") is false && Convert.ToInt32(s[(i + 3)..close], 16) is <= 0x10FFFF and var braced)
+            {
+                sb.Append(braced >= 0x10000 ? char.ConvertFromUtf32(braced) : ((char)braced).ToString());
+                i = close + 1;
                 continue;
             }
             var digits = d switch { 'x' => 2, 'u' => 4, 'U' => 8, _ => 0 };

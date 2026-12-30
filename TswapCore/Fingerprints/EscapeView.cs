@@ -21,6 +21,8 @@ public readonly record struct EscapeState(EscapeStateKind Kind, string Carried, 
 /// <list type="bullet">
 /// <item>each escape gives its unit(s): <c>\uXXXX</c> its UTF-16 code unit as it is (a lone surrogate included),
 /// <c>\UXXXXXXXX</c> the pair above FFFF (both units mapped to the whole escape), <c>\xXX</c> the code point U+00XX;</item>
+/// <item>two escapes of programming languages' own strings (#553): <c>\'</c> (Python's repr, PHP's var_export) and
+/// <c>\u{X}</c> with 1 to 6 hex digits (Rust's debug format, JavaScript, PHP, Swift, Ruby);</item>
 /// <item>a backslash followed by a line break (CR LF, CR, LF, and as PyYAML and libyaml read them NEL, LS and PS)
 /// starts a <em>run</em>: spaces and tabs (dropped), empty lines (one LF unit each, mapped to that break; an empty line
 /// ending in LS or PS gives that character) and further escaped breaks, up to the first other character. A run gives
@@ -48,6 +50,7 @@ public static class EscapeView
     public const int BreakRunLimit = 65_536;
 
     private const int MaxCarried = MaxRawPerUnit - 1;
+    private const int MaxBracedDigits = 6;
     private const char Nel = (char)0x85, Ls = (char)0x2028, Ps = (char)0x2029;
 
     /// <summary>
@@ -121,7 +124,8 @@ public static class EscapeView
 
     /// <summary>
     /// D4 step 1: the start of a trailing incomplete escape (a backslash followed to the end by nothing, or by
-    /// <c>x</c>, <c>u</c> or <c>U</c> and too few hex digits; or a complete <c>\u</c> or <c>\U</c> escape of a high
+    /// <c>x</c>, <c>u</c> or <c>U</c> and too few hex digits, or <c>u{</c> without its <c>}</c>; or a complete <c>\u</c> or
+    /// <c>\U</c> escape of a high
     /// surrogate ending exactly at the end), 0 when it began in <c>start.Carried</c>; or, in the merged reading, a CR after a CR in a
     /// run at the end (it may be the start of a CR CR LF); otherwise <c>text.Length</c>. A trailing run is otherwise never
     /// incomplete.
@@ -343,7 +347,11 @@ public static class EscapeView
                         }
                         break;
                     }
-                    if (!IsHex(c))
+                    var braced = escLen > 2 && esc[2] == '{';
+                    var continues = braced
+                        ? (c == '}' ? escLen > 3 : IsHex(c) && escLen < 3 + MaxBracedDigits)
+                        : IsHex(c) || (c == '{' && escLen == 2 && esc[1] == 'u');
+                    if (!continues)
                     {
                         PutLiteral(ref sink, esc[..escLen], escStart, carried);
                         kind = EscapeStateKind.Text;
@@ -352,10 +360,10 @@ public static class EscapeView
                     }
                     esc[escLen++] = c;
                     i++;
-                    if (escLen < 2 + HexDigits(esc[1]))
+                    if (braced ? c != '}' : escLen < 2 + HexDigits(esc[1]))
                         break;
                     var value = 0;
-                    foreach (var digit in esc[2..escLen])
+                    foreach (var digit in braced ? esc[3..(escLen - 1)] : esc[2..escLen])
                         value = value * 16 + HexValue(digit);
                     if (value > 0x10FFFF)
                         PutLiteral(ref sink, esc[..escLen], escStart, carried);
@@ -422,6 +430,7 @@ public static class EscapeView
         'e' => '\u001B',
         ' ' => ' ',
         '"' => '"',
+        '\'' => '\'',
         '/' => '/',
         '\\' => '\\',
         'N' => Nel,
@@ -455,9 +464,10 @@ public static class EscapeView
         var carried = start.Carried;
         var valid = carried.Length is >= 1 and <= MaxCarried && carried[0] == '\\'
             && (carried.Length == 1 || (carried[1] is 'x' or 'u' or 'U' && carried.Length < 2 + HexDigits(carried[1])
-                && carried.AsSpan(2).ContainsAnyExcept(HexDigitValues) is false));
+                && carried.AsSpan(2).ContainsAnyExcept(HexDigitValues) is false)
+                || (carried.StartsWith(@"\u{", StringComparison.Ordinal) && carried.AsSpan(3).ContainsAnyExcept(HexDigitValues) is false));
         if (!valid)
-            throw new ArgumentException("An InEscape state carries the start of an escape: a backslash, then x, u or U and fewer hex digits than it needs.", nameof(start));
+            throw new ArgumentException("An InEscape state carries the start of an escape: a backslash, then x, u or U and fewer hex digits than it needs, or u, an opening brace and up to 6.", nameof(start));
     }
 
     private static readonly System.Buffers.SearchValues<char> HexDigitValues =

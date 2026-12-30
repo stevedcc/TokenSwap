@@ -98,7 +98,7 @@ other Unicode spellings (NFC and NFD); a record of an ASCII value needs nothing.
 since 0.3.3, a lone `\r`, in any mix); a value whose own breaks are mixed is found in its own spelling only.
 
 Since 0.4.1 `redact` also masks a value spelled with JSON escapes or YAML's double-quoted ones (`\"`, `\n`, `\x61`,
-`\u0061`, a surrogate pair, a backslash at a line's end), in any file. It decodes once: a value inside a JSON string
+`\u0061`, a surrogate pair, a backslash at a line's end), and with `\'` or `\u{61}`, in any file. It decodes once: a value inside a JSON string
 inside another JSON string stays, and so does one YAML folds over lines or writes with doubled single quotes.
 
 `redact` also masks a value that looks like a credential it doesn't know (a keyword such as
