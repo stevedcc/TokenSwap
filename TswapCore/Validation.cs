@@ -329,7 +329,7 @@ public static class Validation
                 // 'R', the name of R's own binary, counts anywhere. 'coffee' is an ordinary word too.
                 if (word is "r" or "coffee" && !programs.ContainsKey(i))
                     continue;
-                if (IsInterpreter(word) || word.Equals("sed", StringComparison.OrdinalIgnoreCase))
+                if (IsInterpreter(word) || (programs.ContainsKey(i) && VersionedInterpreter(word) is not null) || word.Equals("sed", StringComparison.OrdinalIgnoreCase))
                     return new(word, $"'{word}' is a shell or interpreter, which can print the filled copy of a {{{{@file}}}} token past redaction. " +
                         FileTokenWayOut(word));
             }
@@ -1508,6 +1508,7 @@ public static class Validation
     {
         if (argv.Count == 0)
             return null;
+        argv = WithoutVersions(argv);
 
         // Review fix F23: an image tag or digest as the program itself (python:3.12 -c ...) is that program.
         var program = ImageProgram(argv[0]) ?? ProgramName(argv[0]);
@@ -2462,6 +2463,11 @@ public static class Validation
     {
         if (IsCheckedProgram(ProgramName(word)))
             return null;
+        return ImageName(word) is var name && IsCheckedProgram(name) ? name : null;
+    }
+
+    private static string ImageName(string word)
+    {
         var last = word.Replace('\\', '/');
         last = last[(last.LastIndexOf('/') + 1)..];
         // F21: a digest first (python@sha256:..., python:3.12@sha256:...), then the tag.
@@ -2469,7 +2475,7 @@ public static class Validation
             last = last[..at];
         if (last.IndexOf(':') is var colon and > 0)
             last = last[..colon];
-        return ProgramName(last) is var name && IsCheckedProgram(name) ? name : null;
+        return ProgramName(last);
     }
 
     private static bool IsWrappedCheckedProgram(string word) =>
@@ -2550,6 +2556,29 @@ public static class Validation
     // after skipping known option values). Brief T69 Task 2: OwnOptionWords' walk (TakesNextWord, sudo's VAR=value).
     private static List<string> OwnOptions(string program, List<string> args) =>
         [.. OwnOptionWords(program, args, 0, args.Count).Select(o => o.Word)];
+
+    // The same version as the broker's FamilyVersion takes (a build's letter, a distribution's suffix), and also a v and an
+    // alpha, beta or rc without a dash; python3-config is a program of its own. Longer names aren't read: the pattern's cost grows with the square of the length.
+    private const int MaxVersionedName = 64;
+    private static readonly Regex VersionSuffix =
+        new(@"^(?<name>.*?)(?<sep>[-_]?)v?[0-9][0-9._]*[dmtu]?((alpha|beta|rc)[0-9.]*)?(-(?!config\z)[a-z0-9._-]+)?\z", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+
+    // #491: the interpreter a name with a version in it stands for (node-22, perl5.42.3, lua5.4, luajit-2.1.0-beta3), or null.
+    // R's needs the separator (R-4.3), since r2 is another program; so is cmd2, and cmd has no such name.
+    private static string? VersionedInterpreter(string name) =>
+        name.Length <= MaxVersionedName && !IsInterpreter(name) && VersionSuffix.Match(name) is { Success: true } m && m.Groups["name"].Value is var plain
+        && IsInterpreter(plain) && !plain.Equals("cmd", StringComparison.OrdinalIgnoreCase) && (plain.Length > 1 || m.Groups["sep"].Length > 0) ? plain : null;
+
+    // #491: argv with such a name replaced by the interpreter's own where a program stands or may stand (FileProgramPositions), and only there:
+    // node-1 is a common name of a machine ('kubectl drain node-1').
+    private static IReadOnlyList<string> WithoutVersions(IReadOnlyList<string> argv)
+    {
+        List<string>? copy = null;
+        foreach (var position in FileProgramPositions(argv).Keys)
+            if ((VersionedInterpreter(ProgramName(argv[position])) ?? VersionedInterpreter(ImageName(argv[position]))) is { } plain) // node-22:1, as node:22
+                (copy ??= [.. argv])[position] = plain;
+        return copy ?? argv;
+    }
 
     private static bool IsInterpreter(string name) =>
         PythonName.IsMatch(name) || Interpreters.ContainsKey(name) || AwkNames.Contains(name)
