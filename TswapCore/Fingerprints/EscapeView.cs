@@ -453,12 +453,12 @@ public static class EscapeView
     private static void CheckStart(EscapeState start)
     {
         ArgumentNullException.ThrowIfNull(start.Carried, nameof(start));
+        if (start.CrGaveLineFeed && !(start.Kind == EscapeStateKind.InRun && start.AfterCr))
+            throw new ArgumentException("CrGaveLineFeed goes with InRun and AfterCr.", nameof(start));
         if (start.Kind != EscapeStateKind.InEscape)
         {
             if (start.Carried.Length > 0)
                 throw new ArgumentException("Only an InEscape state carries characters.", nameof(start));
-            if (start.CrGaveLineFeed && !(start.Kind == EscapeStateKind.InRun && start.AfterCr))
-                throw new ArgumentException("CrGaveLineFeed goes with InRun and AfterCr.", nameof(start));
             return;
         }
         var carried = start.Carried;

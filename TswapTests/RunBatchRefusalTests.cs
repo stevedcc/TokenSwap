@@ -108,12 +108,30 @@ public sealed class RunBatchRefusalTests : IDisposable
         Assert.Equal(["deploy-tool", "a|b"], _pty.Argv!);
     }
 
+    /// <summary>#683 (review): a filled copy that is a batch file is refused as that, not as the value of a secret.</summary>
+    [Fact]
+    public void AFilledBatchFile_WithAPipeInAnArgument_IsRefused_NamingTheFile()
+    {
+        Secret("s", Allowed);
+        var path = Path.Combine(_m.Dir, "deploy.cmd");
+        File.WriteAllText(path, "set X=\"\"  # tswap: s\n");
+
+        var run = Run(OSPlatform.Windows, "timeout", "5", "tool", $"{{{{@{path}}}}}", "a|b");
+
+        Assert.Equal(1, run.Exit);
+        Assert.Equal(0, _pty.Starts);
+        Assert.Contains("The filled copy of a {{@file}} is a batch file in a command with a '|' in an argument", run.Err);
+        Assert.DoesNotContain("the values of", run.Err);
+        Assert.DoesNotContain(Allowed, run.Err + run.Out);
+    }
+
     /// <summary>#559 (review): a program that hands its arguments to a shell stays refused with a <c>|</c> inside one.</summary>
     [Theory]
     [InlineData("deploy.cmd", "a|b", "{{s}}")]
     [InlineData("\"deploy.cmd\"", "a|b", "{{s}}")]
     [InlineData("\"cmd.exe\"", "/c", "echo", "a|b", "{{s}}")]
     [InlineData("\"cmd.exe\"", "/c", "tool", "{{s}}")]
+    [InlineData("\"cmd.exe\"", "tool", "{{s}}")]
     [InlineData("\"pwsh.exe\"", "-c", "tool", "a|b", "{{s}}")]
     [InlineData("\"power\"shell.exe", "-Command", "tool", "{{s}}")]
     [InlineData("sh", "-c", "a|b", "{{s}}")]
