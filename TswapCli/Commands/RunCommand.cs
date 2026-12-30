@@ -651,6 +651,7 @@ public sealed partial class RunCommand : ICliCommand
         {
             return null;
         }
+        // A file token's path may hold a line end; a command line of several lines is no single token.
         return !text.Contains('\n') && (BracedNameRegex.IsMatch(text) || BracedFileRegex.IsMatch(text)) ? text : null;
     }
 

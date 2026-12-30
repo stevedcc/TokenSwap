@@ -24,7 +24,9 @@ public sealed class ScannerAllocationTests
     /// <summary>
     /// 1,000 chunks after a warm-up of 200, through <see cref="FingerprintStreamMatcher.FindMatches(ReadOnlySpan{char}, ICollection{StreamMatch})"/>
     /// and <see cref="FingerprintStreamMatcher.PendingFrom(ReadOnlySpan{char})"/>, on text without a hit: 0 bytes on the
-    /// measuring thread.
+    /// measuring thread. The first rent of a size from <c>ArrayPool.Shared</c> allocates once for the process (and again after
+    /// the pool was trimmed), so whether it falls into the measured chunks depends on the tests before this one: a round that
+    /// allocated is measured again, and an allocation per window shows in every round.
     /// </summary>
     [Theory]
     [InlineData(0, false)]
@@ -56,12 +58,16 @@ public sealed class ScannerAllocationTests
 
         for (var i = 0; i < 200; i++)
             Next();
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        for (var i = 0; i < 1000; i++)
-            Next();
-        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        long allocated = -1;
+        for (var round = 0; round < 3 && allocated != 0; round++)
+        {
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            for (var i = 0; i < 1000; i++)
+                Next();
+            allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert.Empty(matches);
+        }
 
-        Assert.Empty(matches);
         Assert.Equal(0, allocated);
     }
 

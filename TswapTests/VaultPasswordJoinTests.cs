@@ -557,6 +557,7 @@ public class VaultPasswordJoinTests : IDisposable
         Assert.Contains(TswapCli.Commands.SlotCommand.ApproveOfAnotherVaultText, run.Err);
         Assert.Equal(configBefore, _joiner.ConfigText);
         Assert.Equal(keyringBefore, File.ReadAllBytes(keyringPath));
+        Assert.False(File.Exists(PasswordVaultTestSupport.VaultPasswordPath(_joiner)));
     }
 
     // Review of the crypto hardening, item 2: nothing binds the approve file's slot list. An id in it twice, or the new

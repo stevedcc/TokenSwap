@@ -534,7 +534,7 @@ That holds on Linux and macOS, where the check is made on the opened file; on Wi
 (a symbolic link or junction) is left alone, checked just before the open, and a hard link is not detected. Before anything is written, `run` refuses a command with a printer, encoder, copier,
 shell or interpreter as any word (`cat`, `cp`, `base64`, `sh`, `python`, … see the blocklist in
 `Validation.cs`); `install` is refused only as the program (also behind a wrapper such as `nice`,
-or as the command of `find -exec`, `-execdir`, `-ok` or `-okdir`), so `helm install` works, and so is a
+or as the command of `find -exec`, `-execdir`, `-ok` or `-okdir`), so `helm install` works, and so are a
 lower-case `r` (R's own name, `R`, is refused as any word) and `coffee`. After a wrapper such as `strace` or `npx` with an
 option tswap doesn't know, which may take the next word as its value, every later word counts as the program
 (since 0.4.1). The check runs again on what the
