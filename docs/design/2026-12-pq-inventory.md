@@ -270,7 +270,8 @@ bus (before #508). Reprogramming a YubiKey stops the key answering, not a captur
   `tpm2_startauthsession --hmac-session -c <primary>`; the salt is encrypted to the primary the operation rebuilds, and
   there is no fallback to an unencrypted session (`TswapCore/Vault/Interop/Tpm2ToolsInterop.cs:72-87` at main
   62b4565). A passive bus capture no longer yields the key or the password. Open: an **active** interposer could
-  substitute the salt key; pinning the primary's name in the slot is #502 (0.4).
+  substitute the salt key; pinning the primary's name is #502 (done in 0.4.1:
+  [hardware-backends.md](hardware-backends.md#linux-tpm-the-primarys-name-502)).
 - Post-quantum, for a recorded bus trace (new since #508): the session's protection rests on the salt, which is
   encrypted to the storage primary, ECC P-256 (RSA-2048 for v0.2.0 slots), whose public key crosses the bus when the
   primary is rebuilt. Shor later gives the salt, and with it the session key: the session is bound to the primary,

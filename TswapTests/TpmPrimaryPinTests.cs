@@ -1,5 +1,6 @@
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
+using TswapCli;
 using TswapCore;
 using TswapCore.Keyring;
 using TswapCore.Vault;
@@ -162,6 +163,22 @@ public sealed class TpmPrimaryPinTests : IDisposable
         Assert.Equal(Tpm2ToolsInterop.OtherPrimaryText, Assert.Throws<TswapException>(() => Unlock(blob)).Message);
         AssertStoppedAtThePrimary(before);
         Assert.Equal("", _warnings.ToString());
+    }
+
+    /// <summary>The service <c>tswap</c> itself uses (the composition root's, no test double) pins in its store's config folder.</summary>
+    [LinuxFact]
+    public void OldSlot_IsPinnedBesideConfigJson_ByTheRealService()
+    {
+        var (key, blob) = OldSlot();
+        var scope = new VaultOwnerScope(() => new Storage(_dir, DirectoryOwnerMatcher.Default));
+        byte[] UnlockForReal() => Assert.Single(HardwareServices.UnlockBackendsWarningTo(testKey: null, scope, _warnings), b => b.Backend == HardwareBackend.Tpm)
+            .Unlock(ConfigWith(blob), _ => 0, password: null);
+
+        Assert.Equal(key, UnlockForReal());
+        Assert.True(File.Exists(PinFile));
+
+        AnotherTpmAnswers();
+        Assert.Equal(Tpm2ToolsInterop.OtherPrimaryText, Assert.Throws<TswapException>(UnlockForReal).Message);
     }
 
     [LinuxFact]

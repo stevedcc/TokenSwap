@@ -274,6 +274,7 @@ Pattern `{{secret-name}}` in commands is replaced with actual values only in the
 
 Config directory: `~/.config/tswap/`
 - `config.json` — YubiKey serials + XOR share (plaintext, not secret)
+- `tpm-primary.json` — on Linux, the name of the TPM's primary key for this machine's TPM slots made before 0.4.1 (`TpmPrimaryPins`, #502; not secret)
 - `secrets.json.enc` — AES-256-GCM encrypted secrets database
 - `seen-records-<16 hex>.json` — brief T61: the newest state of each record this machine read (hashed names and stamps), for rollback detection; 0600
 - `seen-keyring-<16 hex>` — brief T61: every keyring slot this machine read (a complete keyring); 0600
