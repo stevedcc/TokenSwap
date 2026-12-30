@@ -2922,6 +2922,9 @@ public static class Validation
             }
             if (IsInputPath(arg))
                 return new(program, $"'{program} {arg}' reads code from stdin or the terminal, which can transform and print secrets past redaction. {WayOut}");
+            // #491: picocli puts the words of a file named @FILE in its place before it reads any option, so also where a value is due.
+            if (groovy && (arg.StartsWith('@') || (arg.StartsWith('-') && i + 1 < args.Count && args[i + 1].StartsWith('@'))))
+                return new(program, $"'{program} {Printable(arg.StartsWith('@') ? arg : args[i + 1])}' reads options and code from a file the check can't read, which can transform and print secrets past redaction. {WayOut}");
             // #491: groovy's options of more than one letter after one dash. picocli finds these before it reads letters.
             if (groovy && arg is "-cp" or "-classpath")
             {
@@ -3077,9 +3080,11 @@ public static class Validation
             }
             if (tsx && i == 0 && arg == "watch")
                 continue;
-            // #491: groovy runs a URL (GroovyMain.java URI_PATTERN; a drive letter is no scheme), and picocli reads the words of an
-            // @file in its place.
-            if (groovy && (arg.IndexOf(':') > 1 || arg.StartsWith('@')))
+            // #491: node, ruby and perl read stdin for an empty script name.
+            if (arg.Trim().Length == 0)
+                return new(program, $"'{program}' with an empty script name reads code from stdin, which can transform and print secrets past redaction. {WayOut}");
+            // #491: groovy runs a URL (GroovyMain.java URI_PATTERN); a drive path is none.
+            if (groovy && arg.Contains(':') && !GroovyDrivePath.IsMatch(arg))
                 return new(program, $"'{program} {Printable(arg)}' names code the check can't read, which can transform and print secrets past redaction. {WayOut}");
             // Brief T69 Task 4: node --entry-url makes the script word a URL (cli.md:1339).
             if (node && entryUrl)
@@ -3131,6 +3136,8 @@ public static class Validation
     // #491: raku -M's value is compiled as a use statement: a name only, up to a placeholder.
     private static BlockedInvocation? RakuModuleRefusal(string program, string shown, string value) =>
         RakuModuleValue.IsMatch(value.IndexOf('{') is var brace and >= 0 ? value[..brace] : value) ? null : new(program, InlineReason(program, Printable(shown)));
+
+    private static readonly Regex GroovyDrivePath = new(@"^[A-Za-z]:(\\|/(?!/))[^:]*\z", RegexOptions.CultureInvariant);
 
     // #491: groovy reads settings of its own from system properties (groovy.starter.configscripts names scripts to run).
     private static BlockedInvocation? GroovyDefineRefusal(string program, string value) =>
