@@ -51,6 +51,37 @@ the stored value has white space, which masking alone doesn't say. The stripped 
 3. No existing test is changed, weakened or removed.
 4. The gate is off when it can't be exact (below). When in doubt, the present path.
 
+## Revision after item 2 (2026-12-30): the gate only in front of the folded and block readings
+
+**What was measured.** In the scanner the gate costs more than it saves: with 200 values and 10 of several lines 0.87 times gate-off for a log with CR LF, 0.44 without line
+breaks (`8b906d82`). `ScanFree` tries only the starts whose window holds exactly the entry's count of white space; the gate has no such count and tries every start for every length.
+The readings that cost most are elsewhere: `RunOutputMatcher` reads indented output again for every fold and every indentation (10 values, a YAML text 3 deep: 3.9 M characters per second; 32 deep: 1.2).
+One gate search there stands in for all of them.
+
+**Order now: item 4, item 5, item 1R, item 3R.** Items 4 and 5 are as written below. Items 1 and 3 are replaced by 1R and 3R; what they say of exactness, of the state's buffers and of the tests still holds where it isn't changed here.
+
+### Item 1R: the gate answers one question, on demand
+
+- **`Scan` is as on `develop` again**: `ScanFree` and the views run ungated. Remove the regions, `GatedReadings`, their carrying of matches and `ReadingsRan`. `Scan`'s time on every row of `ScannerThroughputTests` is within 3 per cent of `develop`'s, and a scanner whose gate was never asked allocates no stripped buffers.
+- **New: `MayHoldWithWhiteSpaceChanged(text, state)`** (public, as `TswapCli` needs it): true when the text without CR, LF, space and tab holds a gate entry's (length, hash), or when the scanner has free entries but no gate (an unknown kind); false without free entries. It is asked for the text that `Scan` had last with that
+  state; for any other text, or after a throw or `Clear`, it strips and searches the whole text. When it was asked for the window before this one too, it carries the stripped window and searches only windows that end in new text, and a match found earlier counts while it lies inside the shared text (`Start >= origin`, `End <= held`). When it was **not** asked for the window before, nothing is carried. It stops at the first match, but then the next window may not carry
+  "no match" for the part it didn't search: record how far the search came, for every length, or search the whole text next time.
+- The bitset, the dictionary check, the powers and the zeroing are as in item 1.
+
+**Tests.** The gate's answer against a reference that strips the text and looks for every free value's stripped text with `IndexOf`, over the seeded cases of `RandomGateCases`, streamed, with the question asked for every window, for random ones, and for none before the last. The answer must be true whenever the reference says so; a false "true" is allowed only for a rolling-hash collision (none expected in the seeds).
+**Break-it-once:** (a) carried state used although the window before wasn't asked about; (b) after an early stop the unsearched part counts as searched; (c) old matches not carried; (d) `counts[0]` taken as 0; (e) "no" with an unknown kind.
+
+### Item 3R: the gate in `RunOutputMatcher`
+
+Item 3 as written, with these changes:
+
+- **Asked only when a folded or block reading is about to be built**: in `FindFolded` after its present early return, and in `FindInBlocks` after its own. Ask once per window and keep the answer for the window. A log without indented breaks never asks and costs what it costs today.
+- The raw matcher is asked for the **raw window**. A block reading is of `head + window`, but a hit that begins in the head isn't reported, so the window alone decides. White space of a value may stand in the head only if the hit begins there.
+- The answer "no" skips the readings of `FindFolded` and `FindInBlocks` for that window, and nothing else.
+- Two scanners (`:discarded`): either one's "yes" opens. Everything on short and long forms, on values of white space only and on doubled quotes is as in item 3.
+
+**Goal**, `RunOutputGateThroughputTests`, gate on against gate off, 200 values and 10 of several lines: YAML 3 deep at least 2.5 times, 8 and 32 deep at least 3 times; no row of any vault below 0.97. With 40 values of several lines no YAML row below 1.5. If YAML 3 deep stays below 1.5, stop and report the profile. Measure when nothing else runs in your sandbox, and give the load average.
+
 ## Item 1: the gate in `FingerprintScanner`
 
 **The gate's entries.** At `Build`: for each free entry with a partner (`StrippedOf` found one and `whitespace > 0`), the partner's (length, hash). NFC and
