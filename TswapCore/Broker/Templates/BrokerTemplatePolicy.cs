@@ -549,7 +549,8 @@ public static class BrokerTemplateValidator
     private static readonly string[] InterpreterNames =
         ["sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "tcsh", "csh", "fish", "perl", "ruby", "node", "nodejs", "bun", "php",
          "lua", "luajit", "julia", "rscript", "r", "irb", "osascript", "expect", "tclsh", "wish", "jshell", "python", "pypy",
-         "awk", "gawk", "mawk", "nawk", "pwsh", "powershell", "deno", "cmd", "raku", "groovy", "coffee", "ts-node", "tsx"];
+         "awk", "gawk", "mawk", "nawk", "pwsh", "powershell", "deno", "cmd", "raku", "rakudo", "perl6", "groovy", "coffee",
+         "ts-node", "ts-node-script", "ts-script", "ts-node-cwd", "ts-node-esm", "ts-node-transpile-only", "tsx"];
 
     private static readonly Regex InterpreterFamily = Family(InterpreterNames);
 
@@ -571,7 +572,8 @@ public static class BrokerTemplateValidator
         ["prlimit", "setpriv", "capsh", "setarch", "arch", "linux32", "linux64", "chpst", "envdir", "envuidgid", "softlimit",
          "setuidgid", "setlock", "fakeroot", "fakechroot", "eatmydata", "faketime", "nocache", "tsocks", "torsocks", "proxychains",
          "proxychains4", "gdb", "lldb", "apptainer", "command", "gem", "composer", "mamba", "micromamba", "docker-compose",
-         "podman-compose", "ansible-playbook", "nix-build", "raku", "groovy", "coffee", "ts-node", "tsx", "luajit", "singularity",
+         "podman-compose", "ansible-playbook", "nix-build", "raku", "rakudo", "perl6", "groovy", "coffee", "ts-node",
+         "ts-node-script", "ts-script", "ts-node-cwd", "ts-node-esm", "ts-node-transpile-only", "tsx", "luajit", "singularity",
          "systemd-nspawn", "cgexec", "numactl", "runcon", "sg", "newgrp", "pkexec", "pip", "pip3", "run0", "please", "run-parts",
          "catchsegv", "toybox", "tmux", "screen", "at", "batch", "wine", "proot", "box64", "box86", "flatpak-spawn", "nix",
          "nix-shell", "guix", "pipx", "rye", "nu", "scp", "sftp", "sshpass", "rlwrap", "chronic", "entr", "watchexec", "mpiexec",

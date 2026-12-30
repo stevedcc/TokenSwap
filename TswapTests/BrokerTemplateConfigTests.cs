@@ -554,6 +554,28 @@ public class BrokerTemplateConfigTests : IDisposable
         Assert.Equal(ArgvOf(argv)[0], policy.Templates["deploy"].Program);
     }
 
+    /// <summary>#491: the interpreters <c>run</c> learnt later, under every name: a placeholder after their script is refused.</summary>
+    [LinuxTheory("templates are Linux only (bwrap)")]
+    [InlineData("luajit")]
+    [InlineData("raku")]
+    [InlineData("rakudo")]
+    [InlineData("perl6")]
+    [InlineData("groovy")]
+    [InlineData("coffee")]
+    [InlineData("ts-node")]
+    [InlineData("ts-node-script")]
+    [InlineData("ts-script")]
+    [InlineData("ts-node-cwd")]
+    [InlineData("ts-node-esm")]
+    [InlineData("ts-node-transpile-only")]
+    [InlineData("tsx")]
+    public void APlaceholderAfterALaterInterpreter_IsRefused(string program) =>
+        APlaceholderThatCouldChooseTheProgram_IsRefused("R491", $$"""["/usr/bin/{{program}}", "./x", "{a}"]""", 2);
+
+    [LinuxFact("templates are Linux only (bwrap)")]
+    public void Coffee_AsAnArgument_Loads() =>
+        APlaceholderThatCantChooseTheProgram_Loads("L491", """["/usr/bin/mytool", "deploy", "coffee", "-f", "{v}"]""");
+
     /// <summary>Brief T70 T3: every container fact true (the same value as <c>BrokerCheckTests</c>'), so <c>Check</c>'s start checks pass.</summary>
     private static readonly BrokerContainerHost AllFacts = new()
     {
