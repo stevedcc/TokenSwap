@@ -35,8 +35,9 @@ first):
 - JSON-escaped: the default .NET escaping, relaxed escaping and minimal escaping, each also with
   `/` written as `\/`;
 - since 0.4.1, any JSON or YAML double-quoted escaping of it (`\u0041`, `\x41`, `\U00000041`, surrogate pairs, `\n`, a
-  backslash at a line's end), in any mix with plain characters, decoded once, as `tswap run` does; a value escaped twice
-  (a JSON string inside a JSON string) or written with YAML's line folding or doubled single quotes passes;
+  backslash at a line's end), and `\'` and `\u{41}` of programming languages' own strings, in any mix with plain
+  characters, decoded once; a value escaped twice (a JSON string inside a JSON string) or written with YAML's line
+  folding or doubled single quotes passes;
 - the shapes common tools print the value alone in: its base64 wrapped at 76 columns (GNU
   `base64`; LF and CRLF) and at 64 (`openssl base64`), hex with a space between bytes (`od -An
   -tx1`, `xxd -g1`, within one line, upper and lower case) and plain hex wrapped at 60 (`xxd -p`).

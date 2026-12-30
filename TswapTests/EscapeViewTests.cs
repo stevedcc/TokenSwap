@@ -332,9 +332,9 @@ public sealed class EscapeViewTests
     [Fact]
     public void IncompleteFrom_Rows()
     {
-        foreach (var text in new[] { @"ab\", @"ab\u", @"ab\u0", @"ab\u00", @"ab\u00e", @"ab\x", @"ab\x4", @"ab\U", @"ab\U0001F60" })
+        foreach (var text in new[] { @"ab\", @"ab\u", @"ab\u0", @"ab\u00", @"ab\u00e", @"ab\x", @"ab\x4", @"ab\U", @"ab\U0001F60", @"ab\u{", @"ab\u{1b", @"ab\u{123456" })
             Assert.True(EscapeView.IncompleteFrom(text, EscapeState.Start) == 2, text);
-        foreach (var text in new[] { @"ab\u00e9", @"ab\uD83D\uDE00", @"ab\uDE00", @"ab\uZ", @"ab\xG", @"ab\" + CR, @"ab\" + LF + "   " })
+        foreach (var text in new[] { @"ab\u00e9", @"ab\uD83D\uDE00", @"ab\uDE00", @"ab\uZ", @"ab\xG", @"ab\'", @"ab\u{1b}", @"ab\u{}", @"ab\u{g", @"ab\u{1234567", @"ab\" + CR, @"ab\" + LF + "   " })
             Assert.True(EscapeView.IncompleteFrom(text, EscapeState.Start) == text.Length, text);
         Assert.Equal(4, EscapeView.IncompleteFrom(@"ab\\", EscapeState.Start));
         Assert.Equal(4, EscapeView.IncompleteFrom(@"ab\\\", EscapeState.Start));
@@ -343,7 +343,8 @@ public sealed class EscapeViewTests
 
     [Fact]
     public void IncompleteFrom_HighSurrogateEscapeAtTheEnd_HeldFromIt() =>
-        Assert.Equal([2, 2], new[] { EscapeView.IncompleteFrom(@"ab\uD83D", EscapeState.Start), EscapeView.IncompleteFrom(@"ab\U0000D83D", EscapeState.Start) });
+        Assert.Equal([2, 2, 2], new[] { EscapeView.IncompleteFrom(@"ab\uD83D", EscapeState.Start), EscapeView.IncompleteFrom(@"ab\u{D83D}", EscapeState.Start),
+            EscapeView.IncompleteFrom(@"ab\U0000D83D", EscapeState.Start) });
 
     // -- Runs, HoldsEscape --
 
@@ -366,7 +367,7 @@ public sealed class EscapeViewTests
     [Fact]
     public void HoldsEscape_Rows()
     {
-        foreach (var text in new[] { @"x\n", @"\""", @"a\", @"\" + LF, @"\" + NEL })
+        foreach (var text in new[] { @"x\n", @"\""", @"it\'s", @"\u{1b}", @"a\", @"\" + LF, @"\" + NEL })
             Assert.True(EscapeView.HoldsEscape(text), text);
         foreach (var text in new[] { "abc", @"C:\q", @"a\zb" })
             Assert.False(EscapeView.HoldsEscape(text), text);

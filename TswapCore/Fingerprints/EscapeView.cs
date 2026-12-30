@@ -124,8 +124,8 @@ public static class EscapeView
 
     /// <summary>
     /// D4 step 1: the start of a trailing incomplete escape (a backslash followed to the end by nothing, or by
-    /// <c>x</c>, <c>u</c> or <c>U</c> and too few hex digits, or <c>u{</c> without its <c>}</c>; or a complete <c>\u</c> or
-    /// <c>\U</c> escape of a high
+    /// <c>x</c>, <c>u</c> or <c>U</c> and too few hex digits, or <c>u{</c> without its <c>}</c>; or a complete <c>\u</c>,
+    /// <c>\u{}</c> or <c>\U</c> escape of a high
     /// surrogate ending exactly at the end), 0 when it began in <c>start.Carried</c>; or, in the merged reading, a CR after a CR in a
     /// run at the end (it may be the start of a CR CR LF); otherwise <c>text.Length</c>. A trailing run is otherwise never
     /// incomplete.

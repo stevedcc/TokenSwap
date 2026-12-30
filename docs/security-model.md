@@ -376,7 +376,7 @@ lines or indents, and its doubled single quotes; see Limits, "Escaped output" an
 | A substituted value's forms (raw, escaped in a file, base64/base64url padded and unpadded, the `\r\n`, `\n`, lone-`\r` and PTY-printed forms of a multi-line value and their encodings, and, for a JSON file's value, the re-serialiser spellings listed above) | yes¹ |
 | Any other vault value, current or previous, burned included, and since 0.3.3 a value a merge set aside (labelled `x:discarded`; one another secret also holds is labelled with that secret): verbatim, whitespace-stripped, base64 padded, base64url unpadded | yes¹ (a value made only of whitespace: when it arrives in one read, see below) |
 | … base64url with padding | the unpadded core¹; the `=` stay visible |
-| … JSON- or YAML-escaped (any mix of JSON's and YAML's double-quoted escapes, either hex case, surrogate pairs, YAML's escaped line breaks), for `run`'s own values and every fingerprinted value | yes¹ |
+| … JSON- or YAML-escaped (any mix of JSON's and YAML's double-quoted escapes, either hex case, surrogate pairs, YAML's escaped line breaks, `\'` and `\u{1b}`), for `run`'s own values and every fingerprinted value | yes¹ |
 | … base64 with its padding removed; wrapped base64; URL or hex encodings; escapes applied three times or more; inside a larger base64 blob | no (a later variant-set version) |
 | … multi-line, through a pipe (line breaks as stored, or all written as `\n`, `\r\n` or a lone `\r`; a value whose own breaks are all one kind is found whatever the output's mix) or a PTY (`\n` printed as `\r\n`), except a value made only of whitespace (see Limits) | yes¹ |
 | Records not fully fingerprinted, or unreadable | no; warned before and after the child |

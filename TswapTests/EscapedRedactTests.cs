@@ -18,6 +18,9 @@ public sealed class EscapedRedactTests
     [InlineData("p4ss\"wo/rd\\x", """{"k": "\u0070\u0034ss\u0022wo/rd\u005Cx", "n": 1}""", """{"k": "[REDACTED: s]", "n": 1}""")]
     [InlineData("café-secret-\U0001F600", """k: "caf\xe9-secret-\ud83d\uDE00" """, """k: "[REDACTED: s]" """)]
     [InlineData("café-secret-\U0001F600", """k: "caf\u00e9-secret-\U0001F600" """, """k: "[REDACTED: s]" """)]
+    [InlineData("it's-a\"key-7", """{'k': 'it\'s-a"key-7'}""", """{'k': '[REDACTED: s]'}""")] // Python's repr, PHP's var_export
+    [InlineData("esc\u001b[0m-\U0001F600-key", @"""esc\u{1b}[0m-\u{1f600}-k\u{000065}y""", @"""[REDACTED: s]""")] // Rust's {:?}
+    [InlineData("secret-value", @"sec\u{}ret-value \u{110000}", @"sec\u{}ret-value \u{110000}")]
     [InlineData("line-one\nline-two", """{"k": "line-one\nline-two"}""", """{"k": "[REDACTED: s]"}""")]
     [InlineData("line-one\r\nline-two", """{"k": "line-one\nline-two"}""", """{"k": "[REDACTED: s]"}""")]
     [InlineData("line-one\nline-two", """{"k": "line-one\r\nline-two"}""", """{"k": "[REDACTED: s]"}""")]
@@ -43,6 +46,8 @@ public sealed class EscapedRedactTests
     /// <summary>A short value stands alone when its decoded neighbours say so: the <c>n</c> of <c>\n</c> isn't one.</summary>
     [Theory]
     [InlineData("""{"k": "x\nab12\ty"}""", """{"k": "x\n[REDACTED: s]\ty"}""")]
+    [InlineData(@"\'\u{61}b12\'", @"\'[REDACTED: s]\'")]
+    [InlineData(@"x\u{61}b12", @"x\u{61}b12")]
     [InlineData("""{"k": "\u0061b12"}""", """{"k": "[REDACTED: s]"}""")]
     [InlineData("""{"k": "x\u0061b12"}""", """{"k": "x\u0061b12"}""")]
     [InlineData("""{"k": "ab12\u0063"}""", """{"k": "[REDACTED: s]\u0063"}""")] // as written it stands alone: '\' follows it
