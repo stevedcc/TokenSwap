@@ -118,6 +118,50 @@ public sealed class EscapeViewTests
         Spans(@"\U0000D800", U(0xD800), (0, 10));
     }
 
+    // -- #553: the escapes of programming languages' own strings --
+
+    [Fact]
+    public void Decode_EscapedSingleQuote() => Spans(@"it\'s", "it's", (0, 1), (1, 2), (2, 4), (4, 5));
+
+    [Fact]
+    public void Decode_BracedUnicodeEscape_OneToSixDigits()
+    {
+        Spans(@"\u{8}x", U(0x08) + "x", (0, 5), (5, 6));
+        Spans(@"\u{1b}", U(0x1B), (0, 6));
+        Spans(@"\u{FeFf}", U(0xFEFF), (0, 8));
+        Spans(@"\u{0000e9}", U(0xE9), (0, 10));
+        Spans(@"\u{1f600}", U(0xD83D, 0xDE00), (0, 9), (0, 9));
+        Spans(@"\u{10FFFF}", U(0xDBFF, 0xDFFF), (0, 10), (0, 10));
+    }
+
+    [Theory]
+    [InlineData(@"\u{}")]
+    [InlineData(@"\u{g}")]
+    [InlineData(@"\u{1b x")]
+    [InlineData(@"\u{0000e90}")]
+    [InlineData(@"\u{110000}")]
+    [InlineData(@"\u{{1b}")]
+    [InlineData(@"\u0{1b}")]
+    [InlineData(@"\x{1b}")]
+    [InlineData(@"\U{1b}")]
+    [InlineData(@"\u{1b")]
+    public void Decode_MalformedBracedEscape_AsWritten(string text) => Assert.Equal(text, Decode(text).View);
+
+    [Fact]
+    public void BracedEscape_CutAnywhere_IsIncompleteAndCarriesOn()
+    {
+        const string text = @"ab\u{10FFFF}c";
+        for (var cut = 3; cut < 12; cut++)
+        {
+            Assert.Equal(2, EscapeView.IncompleteFrom(text.AsSpan(0, cut), EscapeState.Start));
+            var state = EscapeView.StateAt(text, EscapeState.Start, cut);
+            Assert.Equal(InEscape(text[2..cut]), state);
+            Assert.Equal(U(0xDBFF, 0xDFFF) + "c", Decode(text[cut..], state).View);
+        }
+        Assert.Throws<ArgumentException>(() => Decode("}", InEscape(@"\u{12g")));
+        Assert.Throws<ArgumentException>(() => Decode("}", InEscape(@"\u{1234567")));
+    }
+
     // -- escaped line breaks --
 
     [Fact]
@@ -288,9 +332,9 @@ public sealed class EscapeViewTests
     [Fact]
     public void IncompleteFrom_Rows()
     {
-        foreach (var text in new[] { @"ab\", @"ab\u", @"ab\u0", @"ab\u00", @"ab\u00e", @"ab\x", @"ab\x4", @"ab\U", @"ab\U0001F60" })
+        foreach (var text in new[] { @"ab\", @"ab\u", @"ab\u0", @"ab\u00", @"ab\u00e", @"ab\x", @"ab\x4", @"ab\U", @"ab\U0001F60", @"ab\u{", @"ab\u{1b", @"ab\u{123456" })
             Assert.True(EscapeView.IncompleteFrom(text, EscapeState.Start) == 2, text);
-        foreach (var text in new[] { @"ab\u00e9", @"ab\uD83D\uDE00", @"ab\uDE00", @"ab\uZ", @"ab\xG", @"ab\" + CR, @"ab\" + LF + "   " })
+        foreach (var text in new[] { @"ab\u00e9", @"ab\uD83D\uDE00", @"ab\uDE00", @"ab\uZ", @"ab\xG", @"ab\'", @"ab\u{1b}", @"ab\u{}", @"ab\u{g", @"ab\u{1234567", @"ab\" + CR, @"ab\" + LF + "   " })
             Assert.True(EscapeView.IncompleteFrom(text, EscapeState.Start) == text.Length, text);
         Assert.Equal(4, EscapeView.IncompleteFrom(@"ab\\", EscapeState.Start));
         Assert.Equal(4, EscapeView.IncompleteFrom(@"ab\\\", EscapeState.Start));
@@ -299,7 +343,8 @@ public sealed class EscapeViewTests
 
     [Fact]
     public void IncompleteFrom_HighSurrogateEscapeAtTheEnd_HeldFromIt() =>
-        Assert.Equal([2, 2], new[] { EscapeView.IncompleteFrom(@"ab\uD83D", EscapeState.Start), EscapeView.IncompleteFrom(@"ab\U0000D83D", EscapeState.Start) });
+        Assert.Equal([2, 2, 2], new[] { EscapeView.IncompleteFrom(@"ab\uD83D", EscapeState.Start), EscapeView.IncompleteFrom(@"ab\u{D83D}", EscapeState.Start),
+            EscapeView.IncompleteFrom(@"ab\U0000D83D", EscapeState.Start) });
 
     // -- Runs, HoldsEscape --
 
@@ -322,7 +367,7 @@ public sealed class EscapeViewTests
     [Fact]
     public void HoldsEscape_Rows()
     {
-        foreach (var text in new[] { @"x\n", @"\""", @"a\", @"\" + LF, @"\" + NEL })
+        foreach (var text in new[] { @"x\n", @"\""", @"it\'s", @"\u{1b}", @"a\", @"\" + LF, @"\" + NEL })
             Assert.True(EscapeView.HoldsEscape(text), text);
         foreach (var text in new[] { "abc", @"C:\q", @"a\zb" })
             Assert.False(EscapeView.HoldsEscape(text), text);

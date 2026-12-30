@@ -23,6 +23,17 @@ public sealed class EscapedToCommentTests
         Assert.Equal([new SkippedValue(first, last, "s", SkippedReason.Escaped)], report.Skipped);
     }
 
+    [Theory]
+    [InlineData("it's-a-key-7", "k = 'it\\'s-a-key-7'\n")]
+    [InlineData("esc\u001b[0m-key", "k = \"esc\\u{1b}[0m-key\"\n")]
+    public void AProgrammingLanguagesSpelling_IsLeftAndReported(string value, string content)
+    {
+        var report = Report(content, ("s", value));
+
+        Assert.Equal(content, report.Content);
+        Assert.Equal([new SkippedValue(1, 1, "s", SkippedReason.Escaped)], report.Skipped);
+    }
+
     [Fact]
     public void APlainSpelling_IsReplaced_AndTheEscapedOneReported()
     {

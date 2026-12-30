@@ -32,10 +32,10 @@ public sealed partial class SlotCommand
 {
     private const string StagedFolderName = "enrol-staged";
 
-    [GeneratedRegex("^[0-9a-f]{8}$")]
+    [GeneratedRegex(@"^[0-9a-f]{8}\z")]
     private static partial Regex StagedIdPattern();
 
-    [GeneratedRegex("^[0-9a-f]{64}$")]
+    [GeneratedRegex(@"^[0-9a-f]{64}\z")]
     private static partial Regex ExpectPattern();
 
     /// <summary>The help forms of <c>slot stage</c>, shared by <see cref="Forms"/> and its own usage.</summary>

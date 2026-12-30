@@ -7,7 +7,7 @@ namespace TswapCore.Broker;
 /// <summary>
 /// #537: finds a served value in the output however JSON's or YAML's double-quoted escapes spell it (<c>\u0041</c>,
 /// <c>\x41</c>, <c>\U00000041</c>, surrogate pairs, <c>\n</c>, YAML's escaped line breaks), in any mix with literal
-/// UTF-8, decoded once; what <see cref="Fingerprints.EscapeView"/> does for <c>run</c>, on bytes and without a copy.
+/// UTF-8, and <c>\'</c> and <c>\u{41}</c> of programming languages' own strings (#553), decoded once; what <see cref="Fingerprints.EscapeView"/> does for <c>run</c>, on bytes and without a copy.
 /// A fixed list of forms can't hold these: every character has several spellings. A line break of the value matches any
 /// line break, literal or escaped, as in <see cref="BrokerRedactor.MatchLength"/>.
 /// <para>
@@ -274,6 +274,8 @@ internal sealed class BrokerEscapedValue
                 Position += 2;
                 return true;
             }
+            if (kind == 'u' && Position + 2 < _data.Length && _data[Position + 2] == '{')
+                return Braced(out unit, out low);
             var digits = kind switch { (byte)'x' => 2, (byte)'u' => 4, (byte)'U' => 8, _ => 0 };
             var value = 0u;
             for (var i = 0; i < digits; i++)
@@ -298,13 +300,39 @@ internal sealed class BrokerEscapedValue
             return true;
         }
 
+        /// <summary><c>\u{X}</c> with 1 to 6 hex digits; anything else is a backslash and what follows it.</summary>
+        private bool Braced(out char unit, out char low)
+        {
+            (unit, low) = ('\\', '\0');
+            var value = 0;
+            for (var n = 0; ; n++)
+            {
+                var at = Position + 3 + n;
+                if (at == _data.Length)
+                    return false;
+                var c = (char)_data[at];
+                if (c == '}' && n > 0 && value <= 0x10FFFF)
+                {
+                    Position = at + 1;
+                    Split(value, out unit, out low);
+                    return true;
+                }
+                if (n == 6 || !char.IsAsciiHexDigit(c))
+                {
+                    Position++;
+                    return true;
+                }
+                value = value * 16 + (c <= '9' ? c - '0' : (c | 0x20) - 'a' + 10);
+            }
+        }
+
         private static void Split(int codePoint, out char unit, out char low)
         {
             unit = codePoint < 0x10000 ? (char)codePoint : (char)(0xD800 + ((codePoint - 0x10000) >> 10));
             low = codePoint < 0x10000 ? '\0' : (char)(0xDC00 + ((codePoint - 0x10000) & 0x3FF));
         }
 
-        /// <summary>The one-letter escapes of JSON and YAML, as <see cref="Fingerprints.EscapeView"/> reads them.</summary>
+        /// <summary>The one-letter escapes, as <see cref="Fingerprints.EscapeView"/> reads them.</summary>
         private static char? Simple(byte c) => (char)c switch
         {
             '0' => '\0',
@@ -318,6 +346,7 @@ internal sealed class BrokerEscapedValue
             'e' => (char)0x1B,
             ' ' => ' ',
             '"' => '"',
+            '\'' => '\'',
             '/' => '/',
             '\\' => '\\',
             'N' => (char)0x85,

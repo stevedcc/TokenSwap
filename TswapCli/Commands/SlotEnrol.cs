@@ -43,7 +43,7 @@ public sealed partial class SlotCommand
     private const string ReceiptFileName = "receipt.json";
 
     /// <summary>The program on the host: words that need no quoting in POSIX sh, cmd or PowerShell.</summary>
-    [GeneratedRegex(@"^[A-Za-z0-9_./:\\-]+$")]
+    [GeneratedRegex(@"^[A-Za-z0-9_./:\\-]+\z")]
     private static partial Regex RemoteProgramPattern();
 
     /// <summary>The help form of <c>slot enrol</c>, shared by <see cref="Forms"/> and its own usage.</summary>

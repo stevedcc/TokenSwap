@@ -116,6 +116,9 @@ public sealed class RunWindowsWordingTests : IDisposable
         ["groovy", "@args"],
         ["groovy", "-Dgroovy.x=1", "s"],
         ["node", ""],
+        ["R", "-d", "x", "-f", "x.R"],
+        ["R", "--gui", "-f", "x.R"],
+        ["R", "a b", "-f", "x.R"],
     ];
 
     [Theory]
@@ -147,6 +150,22 @@ public sealed class RunWindowsWordingTests : IDisposable
 
         Assert.EndsWith("\nUse 'sudo ... get <name>' to view a secret." + Environment.NewLine, unixBlocked.Err, StringComparison.Ordinal);
         Assert.EndsWith("\nUse 'sudo ... get <name>' to retrieve a secret value." + Environment.NewLine, unixPiped.Err, StringComparison.Ordinal);
+    }
+
+    /// <summary>#491: the name with the version comes from a secret's value.</summary>
+    [Theory]
+    [InlineData("-e", "1")]
+    [InlineData("-")]
+    public void AfterSubstitution_AVersionedInterpreter_IsRefused(params string[] rest)
+    {
+        InitRecordVault(_m);
+        _m.Ok("node-22\nnode-22\n", "add", "prog");
+
+        var (exit, _, stderr) = Run(OSPlatform.Windows, ["{{prog}}", .. rest]);
+
+        Assert.Equal(1, exit);
+        Assert.Contains("After substitution, the value of {{prog}} makes this a command 'run' refuses", stderr);
+        Assert.Null(_pty.Argv);
     }
 
     [Fact]

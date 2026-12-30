@@ -48,6 +48,10 @@ public class BrokerEscapedRedactionTests
         { "upper u", Value, All(Value, c => $"\\u{(int)c:X4}") },
         { "x", Value, All(Value, c => $"\\x{(int)c:x2}") },
         { "U", Value, All(Value, c => $"\\U{(int)c:x8}") },
+        { "braced u", Value, All(Value, c => $"\\u{{{(int)c:x}}}") },
+        { "braced u, six digits", Value, All(Value, c => $"\\u{{{(int)c:X6}}}") },
+        { "braced u above the BMP", "café-\U0001F600-key", @"caf\u{e9}-\u{1f600}-key" },
+        { "single quote", "it's-Kv8\"moth", """it\'s-Kv8"moth""" },
         { "one letter", Value, @"Kv8/moth\""R\u0061in-27" },
         { "first letter", Value, @"\u004bv8/moth\""Rain-27" },
         { "last letter", Value, @"Kv8\/moth\""Rain-2\x37" },
@@ -96,7 +100,7 @@ public class BrokerEscapedRedactionTests
     [UnixFact("the broker is Unix only")]
     public void OtherText_IsUnchanged()
     {
-        byte[] input = [.. U(@"C:\new\table \u00zz \x4 \U99999999 \q Kv8/moth\u0022Rain-28 "), 0xff, 0xc3, 0x28, .. U(@" \\ \")];
+        byte[] input = [.. U(@"C:\new\table \u00zz \x4 \U99999999 \q \u{} \u{g} \u{110000} \u{0000410} \u{41 Kv8/moth\u0022Rain-28 "), 0xff, 0xc3, 0x28, .. U(@" \\ \")];
         foreach (var chunks in new[] { [input], input.Select(b => new[] { b }).ToArray() })
         {
             var redactor = BrokerRedactor.ForSecret(U(Value), null);
@@ -123,6 +127,7 @@ public class BrokerEscapedRedactionTests
     [UnixTheory("the broker is Unix only")]
     [InlineData("\\u{0:x4}", "")]
     [InlineData("\\U{0:x8}", "")]
+    [InlineData("\\u{{{0:x}}}", "")]
     [InlineData("\\x{0:x2}", "\\\n                    ")]
     public void WhatIsHeldBack_DoesNotDependOnTheValue(string escape, string between)
     {
@@ -148,7 +153,7 @@ public class BrokerEscapedRedactionTests
     [UnixFact("the broker is Unix only")]
     public void WhatIsHeldBack_IsWhatReadingForwardFinds()
     {
-        string[] pieces = ["\\", "\n", "\r\n", "\r", " ", "\t", "u", "x", "U", "0041", "00000041", "a", "\u00e9", "\U0001F600", "\\u0041", "\\\n   ", "\\\r\n", "\\x4"];
+        string[] pieces = ["\\", "\n", "\r\n", "\r", " ", "\t", "u", "x", "U", "0041", "00000041", "a", "\u00e9", "\U0001F600", "\\u0041", "{", "}", "\\u{", "\\u{41}", "\\'", "\\\n   ", "\\\r\n", "\\x4"];
         var random = new Random(537);
         var escaped = new BrokerEscapedValue(["abcdef".ToCharArray()]);
         var held = 0;
