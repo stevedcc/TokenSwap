@@ -14,9 +14,8 @@ namespace TswapTests;
 
 /// <summary>
 /// Brief T80 (#686), item 2: <c>run</c>'s whole matcher (<see cref="RunOutputMatcher"/>) through RedactingPty's
-/// <see cref="StreamRedactor"/> in 4,096-character chunks, with the white-space gate off (the test seam of
-/// <see cref="FingerprintStreamMatcher.For(VaultMetadata, FingerprintKeys, IReadOnlyDictionary{string, string}?, IEnumerable{ValueTuple{string, bool, FingerprintSet}}?, bool)"/>)
-/// and on, taking turns in rounds of about 200 ms in one process, as <see cref="ScannerThroughputTests"/> measures. It asserts
+/// <see cref="StreamRedactor"/> in 4,096-character chunks, with the white-space gate off (brief T80 item 3R's test seam of
+/// <see cref="RunOutputMatcher.For(FingerprintStreamMatcher, IReadOnlyList{StreamReplacement}, bool)"/>) and on, taking turns in rounds of about 200 ms in one process, as <see cref="ScannerThroughputTests"/> measures. It asserts
 /// nothing about time. Opt-in (<c>TSWAP_PERF=1</c>), and meant for an optimised build, made and run as brief T79's item 2 says
 /// (<c>docs/briefs/t79-scanner-speed.md</c>; the Release configuration leaves these tests out); build with
 /// <c>--no-incremental</c> first, or the earlier Debug assemblies are measured.
@@ -56,6 +55,7 @@ public sealed class RunOutputGateThroughputTests(ITestOutputHelper output)
             ("200, and 10 of several lines", Values(rng, 200, 16, 64, 10)),
             ("200, and 40 of several lines", Values(rng, 200, 16, 64, 40)),
         ];
+        output.WriteLine($"load average at the start: {File.ReadAllText("/proc/loadavg").Trim()}");
         output.WriteLine($"{Chunk}-character chunks through StreamRedactor, {Rounds} rounds of {Round.TotalMilliseconds:0} ms each after " +
                          $"{WarmUpRounds} of warm-up, taking turns; million characters per second (median), bytes allocated per chunk");
         output.WriteLine("| Stored values | Text | Gate off | Gate on | Ratio | Off B/chunk | On B/chunk |");
@@ -69,12 +69,33 @@ public sealed class RunOutputGateThroughputTests(ITestOutputHelper output)
         // For information: a value whose stripped form is a word every line holds, so that the gate matches all the time.
         var password = LogText(rng).Replace(" user=", " password=");
         Row("200, and \"pass word\\n\"", "log with password in every line, CRLF", password.Replace("\n", "\r\n"), [.. Values(rng, 200, 16, 64, 0), "pass word\n"], keys);
+
+        // For information (brief T80, item 3R): YAML 3 deep with one of the 10 values of several lines printed in every window,
+        // so that the gate always opens.
+        var ten = vaults[2].Values;
+        Row(vaults[2].Name, "YAML, 3 deep, a value in every window", WithValueInEveryWindow(YamlText(rng, 3), ten[^1]), ten, keys);
+        output.WriteLine($"load average at the end: {File.ReadAllText("/proc/loadavg").Trim()}");
+    }
+
+    /// <summary><paramref name="yaml"/> with <paramref name="value"/> printed in a <c>|</c> block after every 4,096 characters or so.</summary>
+    private static string WithValueInEveryWindow(string yaml, string value)
+    {
+        var block = "key: |\n  " + value.Replace("\n", "\n  ") + "\n";
+        var sb = new StringBuilder();
+        for (var at = 0; at < yaml.Length;)
+        {
+            var next = yaml.IndexOf("---\n", Math.Min(yaml.Length, at + Chunk / 2), StringComparison.Ordinal);
+            next = next < 0 ? yaml.Length : next;
+            sb.Append(yaml, at, next - at).Append(block);
+            at = next;
+        }
+        return sb.ToString();
     }
 
     private void Row(string vaultName, string textName, string text, List<string> values, FingerprintKeys keys)
     {
-        using var off = RunOutputMatcher.For(Matcher(values, keys, gate: false), []);
-        using var on = RunOutputMatcher.For(Matcher(values, keys, gate: true), []);
+        using var off = RunOutputMatcher.For(Matcher(values, keys), [], whiteSpaceGate: false);
+        using var on = RunOutputMatcher.For(Matcher(values, keys), [], whiteSpaceGate: true);
         var offSide = new Side(text, off);
         var onSide = new Side(text, on);
         for (var round = 0; round < WarmUpRounds; round++)
@@ -143,13 +164,12 @@ public sealed class RunOutputGateThroughputTests(ITestOutputHelper output)
         }
     }
 
-    private static FingerprintStreamMatcher Matcher(IEnumerable<string> values, FingerprintKeys keys, bool gate)
+    private static FingerprintStreamMatcher Matcher(IEnumerable<string> values, FingerprintKeys keys)
     {
         var records = values.Index().Select(p => new TswapCore.Keyring.RecordMetadata(
             RandomNumberGenerator.GetBytes(32), TswapCore.Keyring.Stamp.Zero, TswapCore.Keyring.RecordType.Value,
             TswapCore.Keyring.Stamp.Zero, $"secret-{p.Index:0000}", 0, [], Fingerprinter.Compute(Encoding.UTF8.GetBytes(p.Item), keys),
             null, null, [])).ToList();
-        // Brief T80, item 1R: the scanners have no gate to turn off any more; item 3R makes gate off RunOutputMatcher's seam.
         return FingerprintStreamMatcher.For(new VaultMetadata(records, 0, 0, []), keys);
     }
 

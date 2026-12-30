@@ -12,12 +12,15 @@ namespace TswapCli;
 internal sealed class PlaintextFormsMatcher : IStreamMatcher
 {
     private readonly (string Find, string Replace, int[] Table)[] _forms;
+    // Brief T80, item 3R: the forms with white space, without it (forms of white space only left out), for MayHold.
+    private readonly string[] _stripped;
 
     public PlaintextFormsMatcher(IReadOnlyList<StreamReplacement> forms)
     {
         ArgumentNullException.ThrowIfNull(forms);
         _forms = [.. forms.Where(f => !string.IsNullOrEmpty(f.Find)).Select(f => (f.Find, f.Replace, PrefixTable(f.Find)))];
         MaxMatchLength = Math.Max(1, _forms.Select(f => f.Find.Length).DefaultIfEmpty(0).Max());
+        _stripped = FingerprintStreamMatcher.StrippedForms(_forms.Select(f => f.Find));
     }
 
     /// <summary>The longest form, at least 1.</summary>
@@ -34,6 +37,19 @@ internal sealed class PlaintextFormsMatcher : IStreamMatcher
                 at = next < 0 ? -1 : at + 1 + next;
             }
         }
+    }
+
+    /// <summary>
+    /// Brief T80 (#686), item 3R: whether a reading that changes only white space of a text may hold a form: one with white
+    /// space whose text without it is in <paramref name="stripped"/> (the text without CR, LF, space and tab). One without
+    /// white space can't come out of such a reading unless the raw text holds it.
+    /// </summary>
+    public bool MayHold(ReadOnlySpan<char> stripped)
+    {
+        foreach (var form in _stripped)
+            if (stripped.IndexOf(form, StringComparison.Ordinal) >= 0)
+                return true;
+        return false;
     }
 
     /// <summary>The smallest index whose suffix of <paramref name="window"/> is a proper prefix of some form.</summary>

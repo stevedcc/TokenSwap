@@ -51,8 +51,20 @@ namespace TswapCli;
 /// begins in, kept as <see cref="EscapeContext.Heads"/>.
 /// </para>
 /// <para>
+/// Brief T80 (#686): the white-space gate. The folded and block readings (<see cref="FindFolded"/>, <see cref="FindInBlocks"/>)
+/// change nothing but white space (but for a doubled quote), so a value they find that the raw text doesn't hold has white
+/// space, and its stripped partner stands in one piece in the window without CR, LF, space and tab. Before building them the
+/// window is stripped and the raw matcher asked (<see cref="FingerprintStreamMatcher.MayHold"/>: its scanners, and the short
+/// forms with white space) and the long forms (<see cref="PlaintextFormsMatcher.MayHold"/>), at most once per window; a window
+/// that holds <c>''</c> is read without asking. "No" skips those readings for that window, and nothing else. A value of white
+/// space only is no longer found by these readings alone: it is masked where the raw matcher or a view decoded from escapes
+/// finds it, and in these readings only when something else opens the gate (its entry looks like that of any value on one
+/// line, so the gate can't tell it).
+/// </para>
+/// <para>
 /// Each thread's state holds output (the last window and its codes) until the next window replaces it or
-/// <see cref="Dispose"/> clears it; the views are pooled buffers returned cleared.
+/// <see cref="Dispose"/> clears it; the views are pooled buffers returned cleared. The stripped window and its prefix hashes
+/// are zeroed as soon as the gate has answered.
 /// </para>
 /// </summary>
 internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
@@ -77,6 +89,9 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
     // Brief T80, item 4: heads that differ only in how many blank lines they hold are kept as one, with their counts; false
     // only in tests (today's heads, one string each).
     private readonly bool _mergeHeads;
+    // Brief T80, item 3R: false only in tests and measurements (the readings always built, the gate never asked).
+    private readonly bool _whiteSpaceGate;
+    private long _gateAsked;
 
     /// <summary>The views of <see cref="FoldView"/> have the first ordinals of <see cref="_copy"/>'s, the decoded ones the rest.</summary>
     private const int LiteralOrdinal = (int)FoldReading.Literal, TrimmedOrdinal = (int)FoldReading.Trimmed;
@@ -89,9 +104,11 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         FirstBlockOrdinal = OtherFoldedEscapeOrdinal + 1, BlockOrdinals = 16, FirstDecodedOrdinal = FirstBlockOrdinal + BlockOrdinals;
     private readonly ThreadLocal<EscapeContext> _escape = new(() => new(), trackAllValues: true);
 
-    private RunOutputMatcher(FingerprintStreamMatcher raw, IReadOnlyList<StreamReplacement> longForms, int maxStartStates, bool mergeHeads)
+    private RunOutputMatcher(FingerprintStreamMatcher raw, IReadOnlyList<StreamReplacement> longForms, int maxStartStates, bool mergeHeads,
+        bool whiteSpaceGate)
     {
         _mergeHeads = mergeHeads;
+        _whiteSpaceGate = whiteSpaceGate;
         _raw = raw;
         _copy = raw.SharingScanners();
         _forms = new PlaintextFormsMatcher(longForms);
@@ -115,12 +132,20 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         For(raw, longForms, maxStartStates, mergeHeads: true);
 
     /// <summary>Brief T80, item 4, for tests: <paramref name="mergeHeads"/> false keeps today's heads, one string each.</summary>
-    internal static RunOutputMatcher For(FingerprintStreamMatcher raw, IReadOnlyList<StreamReplacement> longForms, int maxStartStates, bool mergeHeads)
+    internal static RunOutputMatcher For(FingerprintStreamMatcher raw, IReadOnlyList<StreamReplacement> longForms, int maxStartStates, bool mergeHeads) =>
+        For(raw, longForms, maxStartStates, mergeHeads, whiteSpaceGate: true);
+
+    /// <summary>Brief T80, item 3R, for tests and measurements: <paramref name="whiteSpaceGate"/> false never asks the gate and always builds the readings.</summary>
+    internal static RunOutputMatcher For(FingerprintStreamMatcher raw, IReadOnlyList<StreamReplacement> longForms, bool whiteSpaceGate) =>
+        For(raw, longForms, DefaultMaxStartStates, mergeHeads: true, whiteSpaceGate);
+
+    internal static RunOutputMatcher For(FingerprintStreamMatcher raw, IReadOnlyList<StreamReplacement> longForms, int maxStartStates, bool mergeHeads,
+        bool whiteSpaceGate)
     {
         ArgumentNullException.ThrowIfNull(raw);
         ArgumentNullException.ThrowIfNull(longForms);
         ArgumentOutOfRangeException.ThrowIfLessThan(maxStartStates, 1);
-        return new RunOutputMatcher(raw, longForms, maxStartStates, mergeHeads);
+        return new RunOutputMatcher(raw, longForms, maxStartStates, mergeHeads, whiteSpaceGate);
     }
 
     /// <summary>D5: <c>max(raw, 10m + R(m - 1))</c>, <c>m</c> the longest view match, clamped to <see cref="int.MaxValue"/>.</summary>
@@ -132,7 +157,9 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
     public void FindMatches(ReadOnlySpan<char> window, ICollection<StreamMatch> matches)
     {
         _raw.FindMatches(window, matches);
-        FindFolded(window, matches);
+        // Brief T80, item 3R: the gate's answer for this window, asked at most once (Unasked, Open or Closed).
+        var gate = Gate.Unasked;
+        FindFolded(window, matches, ref gate);
         var context = _escape.Value!;
         var heads = CandidateHeads(context, window);
         // Brief T80, item 4: what a block in the window holds doesn't depend on how many blank lines stood before it (a hit that
@@ -140,7 +167,7 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         // with an indented break to read.
         if (_folds && FoldView.HoldsIndentedBreak(window))
             foreach (var head in heads)
-                FindInBlocks(context.At(head, head.Lo), window, matches);
+                FindInBlocks(context.At(head, head.Lo), window, matches, ref gate);
         var states = CandidateStates(context, window);
         if (states.Count == 0 && !EscapeView.HoldsEscape(window))
         {
@@ -460,6 +487,43 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         }
     }
 
+    /// <summary>Brief T80, item 3R: the gate's answer for one window.</summary>
+    private enum Gate { Unasked, Open, Closed }
+
+    /// <summary>Brief T80, for tests: how often the gate was asked (stripped and searched).</summary>
+    internal long GateAsked => Interlocked.Read(ref _gateAsked);
+
+    /// <summary>
+    /// Whether the folded and block readings of <paramref name="window"/> are built: asked once per window. A window that
+    /// holds <c>''</c> is read without asking (the readings that pair quotes hold another text).
+    /// </summary>
+    private bool IsOpen(ReadOnlySpan<char> window, ref Gate gate)
+    {
+        if (gate == Gate.Unasked)
+        {
+            gate = !_whiteSpaceGate || FoldView.HoldsDoubledQuote(window) || MayHold(window) ? Gate.Open : Gate.Closed;
+            if (gate == Gate.Open)
+                AfterGateOpened?.Invoke();
+        }
+        return gate == Gate.Open;
+    }
+
+    /// <summary>The window stripped of CR, LF, space and tab into the context's buffer, and asked of; both buffers zeroed after.</summary>
+    private bool MayHold(ReadOnlySpan<char> window)
+    {
+        Interlocked.Increment(ref _gateAsked);
+        var context = _escape.Value!;
+        var stripped = context.Strip(window);
+        try
+        {
+            return _raw.MayHold(stripped, ref context.GatePrefix) || _forms.MayHold(stripped);
+        }
+        finally
+        {
+            context.ClearStripped();
+        }
+    }
+
     public int PendingFrom(ReadOnlySpan<char> window)
     {
         var rawPending = _raw.PendingFrom(window);
@@ -547,10 +611,12 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
     }
 
     /// <summary>#543: the values in <paramref name="window"/> read as YAML's plain, single-quoted and block scalars.</summary>
-    private void FindFolded(ReadOnlySpan<char> window, ICollection<StreamMatch> matches)
+    private void FindFolded(ReadOnlySpan<char> window, ICollection<StreamMatch> matches, ref Gate gate)
     {
         var indented = _folds && FoldView.HoldsBreakToRead(window);
         if (!indented && !FoldView.HoldsDoubledQuote(window))
+            return;
+        if (!IsOpen(window, ref gate))
             return;
         var view = ArrayPool<char>.Shared.Rent(window.Length);
         var rawStart = ArrayPool<int>.Shared.Rent(window.Length);
@@ -918,9 +984,12 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
     }
 
     /// <summary>#672: the values with indentation of their own that stand in a block in <paramref name="window"/>, printed after <paramref name="head"/>.</summary>
-    private void FindInBlocks(ReadOnlySpan<char> head, ReadOnlySpan<char> window, ICollection<StreamMatch> matches)
+    private void FindInBlocks(ReadOnlySpan<char> head, ReadOnlySpan<char> window, ICollection<StreamMatch> matches, ref Gate gate)
     {
         if (!_folds || !FoldView.HoldsIndentedBreak(window))
+            return;
+        // The window alone decides: a hit that begins in the head isn't reported.
+        if (!IsOpen(window, ref gate))
             return;
         var context = _escape.Value!;
         using var joined = new PooledView(head.Length + window.Length);
@@ -1180,6 +1249,16 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         return context.Buffers;
     }
 
+    /// <summary>Brief T80, item 3R, for tests: this thread's stripped window and buffer of the gate's prefix hashes, as they are when called.</summary>
+    internal (Func<char[]> Stripped, Func<ulong[]> Prefix) ThisThreadsGateBuffers()
+    {
+        var context = _escape.Value!;
+        return (() => context.StrippedBuffer, () => context.GatePrefix);
+    }
+
+    /// <summary>Brief T80, item 3R, for tests: runs when the gate has opened for a window, before its readings (a reading that throws there).</summary>
+    internal Action? AfterGateOpened { get; set; }
+
     /// <summary>Disposes the raw matcher and the decoded copy, and clears every thread's escape state.</summary>
     public void Dispose()
     {
@@ -1263,6 +1342,11 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         private char[] _text = new char[256];
         private int _length;
         private char[] _at = new char[64];
+        // Brief T80, item 3R: the stripped window and the buffer of its prefix hashes (FingerprintScanner.MayHold zeroes what
+        // it writes there); both zero between windows.
+        private char[] _stripped = new char[256];
+        private int _strippedLength;
+        public ulong[] GatePrefix = new ulong[257];
 
         /// <summary>The last window.</summary>
         public ReadOnlySpan<char> Text => _text.AsSpan(0, _length);
@@ -1296,6 +1380,35 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         private readonly Dictionary<string, HeadRange> _seen = new(StringComparer.Ordinal);
 
         private const int MaxSeen = 4096;
+
+        /// <summary>
+        /// <paramref name="window"/> without CR, LF, space and tab, in the context's buffer (grown when short, the old one zeroed),
+        /// valid until <see cref="ClearStripped"/>.
+        /// </summary>
+        public ReadOnlySpan<char> Strip(ReadOnlySpan<char> window)
+        {
+            if (_stripped.Length < window.Length)
+            {
+                Array.Clear(_stripped);
+                _stripped = new char[Math.Max(window.Length, 2 * _stripped.Length)];
+            }
+            var n = 0;
+            foreach (var c in window)
+                if (!SecretVariants.IsStrippedWhitespace(c))
+                    _stripped[n++] = c;
+            _strippedLength = n;
+            return _stripped.AsSpan(0, n);
+        }
+
+        /// <summary>For tests: the stripped window's buffer.</summary>
+        public char[] StrippedBuffer => _stripped;
+
+        /// <summary>Zeroes the stripped window.</summary>
+        public void ClearStripped()
+        {
+            _stripped.AsSpan(0, _strippedLength).Clear();
+            _strippedLength = 0;
+        }
 
         /// <summary>The head of <paramref name="count"/> of <paramref name="range"/>, valid until the next call.</summary>
         public ReadOnlySpan<char> At(HeadRange range, int count) => range.At(count, ref _at);
@@ -1352,6 +1465,8 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
             _length = 0;
             Array.Clear(_at);
             _head.Clear();
+            ClearStripped();
+            Array.Clear(GatePrefix);
             Hits.Clear();
             Reported.Clear();
             Has = Gated = false;
@@ -1360,7 +1475,7 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         }
 
         /// <summary>For tests: every buffer that holds text of the output, or did.</summary>
-        public IEnumerable<char[]> Buffers() => [_text, _at, .. _head.Buffers];
+        public IEnumerable<char[]> Buffers() => [_text, _at, _stripped, .. _head.Buffers];
 
         private void ReturnStates()
         {
