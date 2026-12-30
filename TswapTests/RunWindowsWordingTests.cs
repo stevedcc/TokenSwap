@@ -116,6 +116,9 @@ public sealed class RunWindowsWordingTests : IDisposable
         ["groovy", "@args"],
         ["groovy", "-Dgroovy.x=1", "s"],
         ["node", ""],
+        ["R", "-d", "x", "-f", "x.R"],
+        ["R", "--gui", "-f", "x.R"],
+        ["R", "a b", "-f", "x.R"],
     ];
 
     [Theory]

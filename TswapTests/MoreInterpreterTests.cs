@@ -126,6 +126,7 @@ public sealed class MoreInterpreterTests
     [InlineData("empty script name", "tsx", "watch", "", "{{x}}")]
     [InlineData("empty script name", "node", "", "{{x}}")] // these three read stdin, tried for real
     [InlineData("empty script name", "node", "--run", "", "{{x}}")]
+    [InlineData("empty script name", "node", "--run=", "{{x}}")]
     [InlineData("empty script name", "tsx", "--run", " ", "{{x}}")]
     [InlineData("empty script name", "ruby", "", "{{x}}")]
     [InlineData("empty script name", "perl", "", "{{x}}")]

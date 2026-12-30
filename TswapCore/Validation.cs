@@ -1147,7 +1147,8 @@ public static class Validation
     // (wch/r-source bdc96896a614 src/scripts/R.sh.in), so only the options listed are allowed. A name in RValuedLong without '='
     // takes the next word, also when nothing follows the '=' (CommandLineArgs.c 0b68a4247227): from Rscript that is the --file= it adds
     // itself, and R would read stdin, so there only the '=' form is allowed. The start script splits every word before --args at white
-    // space ("x -e code"), but for the values of -f and --file=: such a word is refused, and a value is plain (RValue).
+    // space ("x -e code"): such a word is refused, and a value is plain (RValue). In the values of -f and --file= it keeps spaces
+    // together, but no tab or line end, and Rscript hands its script's name over that way: RSplits.
     private static readonly string[] RFlags =
         ["--help", "--version", "--save", "--no-save", "--no-environ", "--no-site-file", "--no-init-file", "--restore", "--no-restore",
             "--no-restore-data", "--no-restore-history", "--vanilla", "--no-readline", "--quiet", "--silent", "--no-echo", "--slave",
@@ -1157,7 +1158,13 @@ public static class Validation
     private static readonly Regex RValue = new(@"^[A-Za-z0-9_.:][A-Za-z0-9_.:-]*\z", RegexOptions.CultureInvariant);
 
     private static BlockedInvocation ROptionRefusal(string program, string word) =>
-        new(program, $"'{program} {Printable(word)}': tswap doesn't know '{Printable(word.Split('=', 2)[0])}', or doesn't allow it like this, since it may run another program or read code. {WayOut}");
+        new(program, $"'{program} {Printable(word)}': tswap doesn't know '{Printable(word.Split('=', 2)[0])}', or doesn't allow it, since it may run another program or read code. {WayOut}");
+
+    private static BlockedInvocation RValueRefusal(string program, string option) =>
+        new(program, $"'{program} {option}' needs a plain value (ASCII letters, digits, '.', '_', ':' and '-'), since R's start script splits other values or takes the next word. {WayOut}");
+
+    private static BlockedInvocation RSplits(string program, string word) =>
+        new(program, $"'{program} {Printable(word)}': R splits this word at its white space, and a part can be an option that runs code. Put the script's own arguments after {(program.Equals("rscript", StringComparison.OrdinalIgnoreCase) ? "its name" : "--args")}. {WayOut}");
 
     private static readonly InterpreterSyntax RscriptSyntax = new("e", [], "", []);
     private static readonly InterpreterSyntax RSyntax = new("e", [], "", [], ScriptOption: "f");
@@ -2922,6 +2929,9 @@ public static class Validation
             }
             if (IsInputPath(arg))
                 return new(program, $"'{program} {arg}' reads code from stdin or the terminal, which can transform and print secrets past redaction. {WayOut}");
+            // #491: the script's name, or a word Rscript takes for it.
+            if (rscript && arg.AsSpan().IndexOfAny("\t\n\v\f\r") >= 0)
+                return RSplits(program, arg);
             // #491: picocli puts the words of a file named @FILE in its place before it reads any option, so also where a value is due.
             if (groovy && (arg.StartsWith('@') || (arg.StartsWith('-') && i + 1 < args.Count && args[i + 1].StartsWith('@'))))
                 return new(program, $"'{program} {Printable(arg.StartsWith('@') ? arg : args[i + 1])}' reads options and code from a file the check can't read, which can transform and print secrets past redaction. {WayOut}");
@@ -2944,9 +2954,13 @@ public static class Validation
                 if (rscript && name is "--file" or "--interactive")
                     return new(program, $"'{program} {name}' reads code from stdin or the terminal, which can transform and print secrets past redaction. {WayOut}");
                 // #491: --default-packages= is Rscript's own (an environment variable for R).
-                if (rscript && !arg.Contains('{') && !RFlags.Contains(arg) && name != "--default-packages"
-                    && !(RValuedLong.Contains(name) && attached is not null && RValue.IsMatch(attached)))
-                    return ROptionRefusal(program, arg);
+                if (rscript && !arg.Contains('{') && !RFlags.Contains(arg) && !(name == "--default-packages" && attached is not null))
+                {
+                    if (!RValuedLong.Contains(name))
+                        return ROptionRefusal(program, arg);
+                    if (attached is null || !RValue.IsMatch(attached))
+                        return RValueRefusal(program, name + "=");
+                }
                 var valuedLong = syntax.ValuedLong.Contains(name, StringComparer.Ordinal);
                 // Brief T69 Tasks 3 and 4: the '=' value, or the next word when the option is valued (a name that isn't
                 // valued never takes the next word).
@@ -3289,8 +3303,10 @@ public static class Validation
                 // placeholder is judged after substitution.
                 if (arg.Contains('{'))
                     continue;
+                if (arg.Length == 0)
+                    return new(program, EmptyScriptReason(program)); // the start script stops reading its options there
                 if (arg.Any(char.IsWhiteSpace))
-                    return new(program, $"'{program} {Printable(arg)}': R splits this word at its spaces, and a part can be an option that runs code. Put the script's own arguments after --args. {WayOut}");
+                    return RSplits(program, arg);
                 if (!arg.StartsWith('-') || arg is "-q" or "-s" or "-h" || RFlags.Contains(arg))
                     continue;
                 var name = arg.Split('=', 2)[0];
@@ -3298,7 +3314,7 @@ public static class Validation
                     return ROptionRefusal(program, arg);
                 var optionValue = name != arg ? arg[(name.Length + 1)..] : ++i < args.Count ? args[i] : "";
                 if (!optionValue.Contains('{') && !RValue.IsMatch(optionValue))
-                    return ROptionRefusal(program, name == arg ? $"{arg} {optionValue}" : arg);
+                    return RValueRefusal(program, name);
                 continue;
             }
             if (IsInputPath(value) || value.Trim().Length == 0)

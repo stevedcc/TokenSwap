@@ -8,36 +8,57 @@ public sealed class ClosedOptionTableTests
 {
     [Theory]
     // R's start script runs the program these name.
-    [InlineData("R", "-d", "bash -c 'echo {{x}} | rev'", "-f", "x.R")]
-    [InlineData("R", "-d", "valgrind", "-f", "x.R", "--args", "{{x}}")]
-    [InlineData("R", "--debugger=valgrind", "-f", "x.R", "--args", "{{x}}")]
-    [InlineData("R", "--debugger", "valgrind", "-f", "x.R", "--args", "{{x}}")]
-    [InlineData("R", "--debugger-args=x", "-f", "x.R", "--args", "{{x}}")]
-    [InlineData("R", "--arch=../x", "-f", "x.R", "--args", "{{x}}")]
-    [InlineData("R", "-f", "x.R", "--mine", "{{x}}")]
-    [InlineData("R", "--gui", "-f", "x.R", "--args", "{{x}}")] // --gui takes -f: no script
-    [InlineData("Rscript", "--debugger=valgrind", "x.R", "{{x}}")]
-    [InlineData("Rscript", "--arch=../x", "x.R", "{{x}}")]
-    // These take the --file= that Rscript adds, and R reads stdin.
-    [InlineData("Rscript", "--encoding", "x.R", "{{x}}")]
-    [InlineData("Rscript", "--gui", "x.R", "{{x}}")]
-    [InlineData("Rscript", "--args", "x.R", "{{x}}")]
-    [InlineData("Rscript", "--encoding=", "x.R", "{{x}}")]
-    [InlineData("Rscript", "--min-nsize=", "x.R", "{{x}}")]
+    [InlineData("doesn't know '-d'", "R", "-d", "bash -c 'echo {{x}} | rev'", "-f", "x.R")]
+    [InlineData("doesn't know '-d'", "R", "-d", "valgrind", "-f", "x.R", "--args", "{{x}}")]
+    [InlineData("doesn't know '--debugger'", "R", "--debugger=valgrind", "-f", "x.R", "--args", "{{x}}")]
+    [InlineData("doesn't know '--debugger'", "R", "--debugger", "valgrind", "-f", "x.R", "--args", "{{x}}")]
+    [InlineData("doesn't know '--debugger-args'", "R", "--debugger-args=x", "-f", "x.R", "--args", "{{x}}")]
+    [InlineData("doesn't know '--arch'", "R", "--arch=../x", "-f", "x.R", "--args", "{{x}}")]
+    [InlineData("doesn't know '--mine'", "R", "-f", "x.R", "--mine", "{{x}}")]
+    [InlineData("doesn't know '--quiet'", "R", "--quiet=1", "-f", "x.R", "--args", "{{x}}")]
+    [InlineData("doesn't know '--debugger'", "Rscript", "--debugger=valgrind", "x.R", "{{x}}")]
+    [InlineData("doesn't know '--arch'", "Rscript", "--arch=../x", "x.R", "{{x}}")]
+    [InlineData("doesn't know '--args'", "Rscript", "--args", "x.R", "{{x}}")]
+    [InlineData("doesn't know '--save'", "Rscript", "--save=x -e code", "x.R", "{{x}}")]
+    [InlineData("doesn't know '--default-packages'", "Rscript", "--default-packages", "x.R", "{{x}}")]
+    // These take the next word: the script's option, or the --file= that Rscript adds; then R reads stdin.
+    [InlineData("'R --gui' needs a plain value", "R", "--gui", "-f", "x.R", "--args", "{{x}}")]
+    [InlineData("'R -g' needs a plain value", "R", "-g", "-f", "x.R", "--args", "{{x}}")]
+    [InlineData("'R --encoding' needs a plain value", "R", "--encoding=", "-f", "x.R", "--args", "{{x}}")]
+    [InlineData("'R --encoding' needs a plain value", "R", "--encoding", "", "-f", "x.R", "--args", "{{x}}")]
+    [InlineData("'Rscript --encoding=' needs a plain value", "Rscript", "--encoding", "x.R", "{{x}}")]
+    [InlineData("'Rscript --encoding=' needs a plain value", "Rscript", "--encoding=", "x.R", "{{x}}")]
+    [InlineData("'Rscript --gui=' needs a plain value", "Rscript", "--gui", "x.R", "{{x}}")]
+    [InlineData("'Rscript --min-nsize=' needs a plain value", "Rscript", "--min-nsize=", "x.R", "{{x}}")]
     // R's start script splits these words.
-    [InlineData("Rscript", "--gui=Tk --interactive", "x.R", "{{x}}")]
-    [InlineData("Rscript", "--save=x -e code", "x.R", "{{x}}")]
-    [InlineData("R", "--gui=Tk --interactive", "-f", "x.R", "--args", "{{x}}")]
-    [InlineData("R", "--encoding", "latin1 --interactive", "-f", "x.R", "--args", "{{x}}")]
-    [InlineData("R", "--encoding=", "-f", "x.R", "--args", "{{x}}")]
-    [InlineData("R", "x -e code", "-f", "x.R", "--args", "{{x}}")]
-    [InlineData("R", "-f", "x.R\t--interactive", "--args", "{{x}}")]
-    [InlineData("perl", "--evil", "x.pl", "{{x}}")]
-    [InlineData("lua", "--evil", "x.lua", "{{x}}")]
-    [InlineData("osascript", "--evil", "x.scpt", "{{x}}")]
-    [InlineData("expect", "--evil", "x.exp", "{{x}}")]
-    public void AnUnknownLongOption_IsRefused(params string[] command) =>
-        Assert.NotNull(Validation.GetBlockedInvocation(command));
+    [InlineData("'Rscript --gui=' needs a plain value", "Rscript", "--gui=Tk --interactive", "x.R", "{{x}}")]
+    [InlineData("splits this word", "R", "--gui=Tk --interactive", "-f", "x.R", "--args", "{{x}}")]
+    [InlineData("'R --encoding' needs a plain value", "R", "--encoding", "latin1 --interactive", "-f", "x.R", "--args", "{{x}}")]
+    [InlineData("splits this word", "R", "x -e code", "-f", "x.R", "--args", "{{x}}")]
+    [InlineData("splits this word", "R", "-q -d gdb", "-f", "x.R", "--args", "{{x}}")]
+    [InlineData("splits this word", "R", "-f x.R", "--args", "{{x}}")]
+    [InlineData("splits this word", "Rscript", "x.R\t-e\tcode", "{{x}}")]
+    [InlineData("splits this word", "Rscript", "x.R\n-e\ncode", "{{x}}")]
+    [InlineData("splits this word", "Rscript", "-q\t-d\tgdb", "{{x}}")]
+    [InlineData("empty script name", "R", "", "-f", "x.R", "--args", "{{x}}")]
+    [InlineData("doesn't know", "perl", "--evil", "x.pl", "{{x}}")]
+    [InlineData("doesn't know", "lua", "--evil", "x.lua", "{{x}}")]
+    [InlineData("doesn't know", "osascript", "--evil", "x.scpt", "{{x}}")]
+    [InlineData("doesn't know", "expect", "--evil", "x.exp", "{{x}}")]
+    public void AnUnknownOption_OrAValueOrWordThatIsSplit_IsRefused(string reason, params string[] command)
+    {
+        var blocked = Validation.GetBlockedInvocation(command);
+        Assert.NotNull(blocked);
+        Assert.Equal(command[0], blocked.Program);
+        Assert.Contains(reason, blocked.Reason, StringComparison.Ordinal);
+    }
+
+    // A placeholder is judged once it is filled.
+    [Theory]
+    [InlineData("--gui=Tk")]
+    [InlineData("--gui={{o}}")]
+    public void AWordWithAPlaceholder_WaitsForItsValue(string option) =>
+        Assert.Null(Validation.GetBlockedInvocation(["R", option, "-f", "x.R", "--args", "{{x}}"]));
 
     [Theory]
     [InlineData("R", "--vanilla", "-q", "-f", "x.R", "--args", "{{x}}", "--mine", "-d")]
@@ -45,6 +66,8 @@ public sealed class ClosedOptionTableTests
     [InlineData("Rscript", "--vanilla", "--encoding=latin1", "--default-packages=stats,utils", "x.R", "{{x}}", "--debugger=mine")]
     [InlineData("R", "-f", "x.R", "--args", "{{x}}", "two words -e")]
     [InlineData("Rscript", "x.R", "{{x}}", "two words -e")]
+    [InlineData("Rscript", "my script.R", "{{x}}", "a\tb")] // spaces in the script's name are kept together
+    [InlineData("perl", "--version", "x.pl", "{{x}}")]
     [InlineData("Rscript", "--verbose", "--no-init-file", "x.R", "{{x}}")]
     [InlineData("perl", "--", "x.pl", "{{x}}")]
     [InlineData("perl", "x.pl", "--mine", "{{x}}")]

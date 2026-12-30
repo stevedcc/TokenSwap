@@ -1194,8 +1194,9 @@ What it refuses though it may be harmless, and what to write instead:
   `php -c`.
 - **`irb`** in every form: it prints what each expression gives. Use `ruby script.rb`.
 - **R:** a bare file name is no script to it: write `R -f x.R --args {{secret}}` or `Rscript x.R {{secret}}`. The script's own
-  arguments go after `--args`, since R splits any word before it at spaces. `--debugger` and `--arch` are refused, as they pick
-  the program that runs.
+  arguments go after `--args`, or after the script's name for `Rscript`: before that R splits a word at its spaces, so such a
+  word is refused, and so is any option tswap doesn't list (`R -f x.R --mine`). `--debugger` and `--arch` are refused, as they
+  pick the program that runs. An option's value must be plain (`--encoding=latin1`).
 
 ## `run` and batch files
 
