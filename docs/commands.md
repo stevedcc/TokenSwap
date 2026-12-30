@@ -1175,6 +1175,29 @@ and a parallelism of 1 to 4, or whose salt isn't 16 to 64 bytes, before it deriv
 make it use memory or time without limit. Every export tswap has written is inside these. (A version 1 export
 file, written by tswap 0.1, uses PBKDF2 with fixed settings and is not subject to these bounds.)
 
+## Code that `run` refuses
+
+Output redaction masks a value where it is printed as it is, or in a form tswap knows. Code can print it in any other form, so
+`run` refuses a command that gives a shell or an interpreter code on its command line (`sh -c`, `python -c`, `tsx -e`) or
+lets it read code from stdin. Put the code in a script and run that: `tswap run ./script.sh {{secret}}`. This guards against
+accidents with the programs tswap knows; it is no sandbox. The list is in
+[security-model.md](security-model.md), "Casual exfiltration via `run`".
+
+What it refuses though it may be harmless, and what to write instead:
+
+- **An option of a known interpreter that tswap doesn't list**, or an abbreviation of one. It may take the next word or run
+  code. Spell it as the program's `--help` does. An option that prints or compiles the code, or runs it for every line of
+  input (`coffee -p`, `groovy -n`), isn't listed.
+- **A code or settings file named by an option** (`node --import`, `ts-node -P`, `bash --rcfile`, `R -f`) unless its path has only
+  ASCII letters, digits, `.`, `_`, `/` and `-`. Rename the file, or load it from a script.
+- **`php -d`** with a setting other than a few harmless ones (memory_limit, date.timezone, …). Put it in a php.ini and use
+  `php -c`.
+- **`irb`** in every form: it prints what each expression gives. Use `ruby script.rb`.
+- **R:** a bare file name is no script to it: write `R -f x.R --args {{secret}}` or `Rscript x.R {{secret}}`. The script's own
+  arguments go after `--args`, or after the script's name for `Rscript`: before that R splits a word at its spaces, so such a
+  word is refused, and so is any option tswap doesn't list (`R -f x.R --mine`). `--debugger`, `--arch` and `R CMD` are refused, as they
+  pick the program that runs. An option's value must be plain (`--encoding=latin1`).
+
 ## `run` and batch files
 
 On Windows, `run` refuses to pass a secret to a batch file (`.cmd`, `.bat`) or to `cmd` when its value holds one of
