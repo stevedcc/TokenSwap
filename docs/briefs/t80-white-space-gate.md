@@ -136,6 +136,13 @@ do what is simple and report what is left and where it comes from. Tests as T79'
 
 **Break-it-once:** (a) leave out the zeroing; (b) bring back one `ToString`.
 
+## Notes from the reviews
+
+- The state's lists of gate matches and regions are reused, as `Hits` and `Spare` are (T79's zero allocation holds).
+- The stripped buffers can shrink while the window's length stays the same (letters, then as many spaces): zero what the stripped text no longer uses.
+- A form of white space only strips to `""`, and `IndexOf("")` always matches: leave such forms out when stripping, or the gate never closes.
+- Item 4: a head with no blank line and one with some aren't the same to `BlocksPendingFrom`. Today's `FindInBlocks` can report one match several times when several heads give it; there, compare the distinct matches and the redactor's output.
+
 ## At the end
 
 `./runtests.sh` once after the last commit, the opt-in long comparisons once, item 2's tables before item 1 and after each item. Report as for T79: every break-it-once with the test that failed, and anything you noticed and left alone.
