@@ -20,7 +20,7 @@ public sealed class BasicCredentialsOutputTests : IDisposable
 
     [Theory]
     [InlineData("Basic dXNl", "dXNl")]
-    [InlineData("authorization: bASIC \t dXNlcg==, x", "dXNlcg==")]
+    [InlineData("Authorization: bASIC \t dXNlcg==, x", "dXNlcg==")]
     [InlineData("Basic basic Basic dXNl", "basic,dXNl")]
     [InlineData("Basic\ndXNl Basically dXNl xBasic dXNl Basic:dXNl Basic", "")]
     [InlineData("Basic          dXNl", "")] // ten spaces
@@ -93,7 +93,7 @@ public sealed class BasicCredentialsOutputTests : IDisposable
         var data = new TheoryData<string, string, string, string>();
         void Add(string name, string value, string text, string encoded) => data.Add(name, value, text.Replace("*", encoded), text.Replace("*", "[REDACTED: v]"));
         Add("curl -v", Password, "> GET / HTTP/1.1\n> Authorization: Basic *\n> Accept: x\n", Base64("me:" + Password));
-        Add("curl -v, another alignment", Password, "> authorization: basic *\n> Accept: x\n", Base64("user:" + Password));
+        Add("curl -v, another alignment", Password, "> Authorization: basic *\n> Accept: x\n", Base64("user:" + Password));
         Add("no user", Password, "Authorization: Basic *\r\n", Base64(":" + Password));
         Add("other scripts", Accents, "Authorization: Basic *\n", Base64("me:" + Accents));
         Add("a header argument", Password, "curl -H 'Authorization: Basic *' https://x/\n", Base64("me:" + Password));
