@@ -2929,8 +2929,9 @@ public static class Validation
             }
             if (IsInputPath(arg))
                 return new(program, $"'{program} {arg}' reads code from stdin or the terminal, which can transform and print secrets past redaction. {WayOut}");
-            // #491: the script's name, or a word Rscript takes for it.
-            if (rscript && arg.AsSpan().IndexOfAny("\t\n\v\f\r") >= 0)
+            // #491: the script's name, or a word Rscript takes for it. Rscript itself splits its first word at spaces and tabs
+            // when it starts with "--" (Rscript.c, njoined: "#!" lines), so an option holds no space either.
+            if (rscript && (arg.AsSpan().IndexOfAny("\t\n\v\f\r") >= 0 || (arg.StartsWith("--", StringComparison.Ordinal) && arg.Contains(' '))))
                 return RSplits(program, arg);
             // #491: picocli puts the words of a file named @FILE in its place before it reads any option, so also where a value is due.
             if (groovy && (arg.StartsWith('@') || (arg.StartsWith('-') && i + 1 < args.Count && args[i + 1].StartsWith('@'))))
@@ -3307,6 +3308,8 @@ public static class Validation
                     return new(program, EmptyScriptReason(program)); // the start script stops reading its options there
                 if (arg.Any(char.IsWhiteSpace))
                     return RSplits(program, arg);
+                if (arg == "CMD") // the start script hands over to Rcmd, which runs any program the next word names
+                    return new(program, $"'{program} CMD' runs the program the next word names, which tswap doesn't check. Run that program directly. {WayOut}");
                 if (!arg.StartsWith('-') || arg is "-q" or "-s" or "-h" || RFlags.Contains(arg))
                     continue;
                 var name = arg.Split('=', 2)[0];

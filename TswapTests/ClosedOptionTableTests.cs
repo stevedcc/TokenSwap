@@ -19,7 +19,7 @@ public sealed class ClosedOptionTableTests
     [InlineData("doesn't know '--debugger'", "Rscript", "--debugger=valgrind", "x.R", "{{x}}")]
     [InlineData("doesn't know '--arch'", "Rscript", "--arch=../x", "x.R", "{{x}}")]
     [InlineData("doesn't know '--args'", "Rscript", "--args", "x.R", "{{x}}")]
-    [InlineData("doesn't know '--save'", "Rscript", "--save=x -e code", "x.R", "{{x}}")]
+    [InlineData("splits this word", "Rscript", "--save=x -e code", "x.R", "{{x}}")]
     [InlineData("doesn't know '--default-packages'", "Rscript", "--default-packages", "x.R", "{{x}}")]
     // These take the next word: the script's option, or the --file= that Rscript adds; then R reads stdin.
     [InlineData("'R --gui' needs a plain value", "R", "--gui", "-f", "x.R", "--args", "{{x}}")]
@@ -31,7 +31,7 @@ public sealed class ClosedOptionTableTests
     [InlineData("'Rscript --gui=' needs a plain value", "Rscript", "--gui", "x.R", "{{x}}")]
     [InlineData("'Rscript --min-nsize=' needs a plain value", "Rscript", "--min-nsize=", "x.R", "{{x}}")]
     // R's start script splits these words.
-    [InlineData("'Rscript --gui=' needs a plain value", "Rscript", "--gui=Tk --interactive", "x.R", "{{x}}")]
+    [InlineData("splits this word", "Rscript", "--gui=Tk --interactive", "x.R", "{{x}}")]
     [InlineData("splits this word", "R", "--gui=Tk --interactive", "-f", "x.R", "--args", "{{x}}")]
     [InlineData("'R --encoding' needs a plain value", "R", "--encoding", "latin1 --interactive", "-f", "x.R", "--args", "{{x}}")]
     [InlineData("splits this word", "R", "x -e code", "-f", "x.R", "--args", "{{x}}")]
@@ -40,6 +40,10 @@ public sealed class ClosedOptionTableTests
     [InlineData("splits this word", "Rscript", "x.R\t-e\tcode", "{{x}}")]
     [InlineData("splits this word", "Rscript", "x.R\n-e\ncode", "{{x}}")]
     [InlineData("splits this word", "Rscript", "-q\t-d\tgdb", "{{x}}")]
+    [InlineData("splits this word", "Rscript", "--default-packages=x -e cat(1)", "x.R", "{{x}}")]
+    [InlineData("splits this word", "Rscript", "--default-packages=x --interactive", "x.R", "{{x}}")]
+    [InlineData("'R CMD' runs the program", "R", "-f", "x.R", "CMD", "watch", "{{x}}")]
+    [InlineData("'R CMD' runs the program", "R", "--vanilla", "CMD", "awk", "{{x}}")]
     [InlineData("empty script name", "R", "", "-f", "x.R", "--args", "{{x}}")]
     [InlineData("doesn't know", "perl", "--evil", "x.pl", "{{x}}")]
     [InlineData("doesn't know", "lua", "--evil", "x.lua", "{{x}}")]
