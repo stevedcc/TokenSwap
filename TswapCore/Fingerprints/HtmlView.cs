@@ -1,5 +1,7 @@
 using System.Buffers;
+using System.Globalization;
 using System.Net;
+using System.Text;
 
 namespace TswapCore.Fingerprints;
 
@@ -38,12 +40,13 @@ public static class HtmlView
     {
         var count = 0;
         incompleteFrom = text.Length;
+        Span<char> units = stackalloc char[2];
         for (var i = 0; i < text.Length;)
         {
             var length = text[i] == '&' ? LengthAt(text, i) : 0;
-            if (length > 0 && WebUtility.HtmlDecode(text.Slice(i, length).ToString()) is { Length: 1 or 2 } decoded)
+            if (length > 0 && Character(text.Slice(i + 1, length - 2), units) is > 0 and var n)
             {
-                foreach (var c in decoded)
+                foreach (var c in units[..n])
                 {
                     (view[count], rawStart[count], rawEnd[count]) = (c, i, i + length);
                     count++;
@@ -57,7 +60,40 @@ public static class HtmlView
             count++;
             i++;
         }
+        units.Clear();
         return count;
+    }
+
+    /// <summary>What <c>&amp;name;</c> stands for, into <paramref name="units"/>; returns its length, 0 when there is no such reference.</summary>
+    private static int Character(ReadOnlySpan<char> name, Span<char> units)
+    {
+        if (name[0] == '#')
+        {
+            var isHex = name[1] is 'x' or 'X';
+            return uint.TryParse(name[(isHex ? 2 : 1)..], isHex ? NumberStyles.AllowHexSpecifier : NumberStyles.None, CultureInfo.InvariantCulture, out var number)
+                   && number != 0 && Rune.TryCreate(number, out var rune)
+                ? rune.EncodeToUtf16(units)
+                : 0;
+        }
+        var common = name switch
+        {
+            "amp" => '&',
+            "lt" => '<',
+            "gt" => '>',
+            "quot" => '"',
+            "apos" => '\'',
+            _ => '\0',
+        };
+        if (common != '\0')
+        {
+            units[0] = common;
+            return 1;
+        }
+        // The other names of HTML 4, which are rare: this makes a string.
+        if (WebUtility.HtmlDecode($"&{name};") is not { Length: 1 } decoded)
+            return 0;
+        units[0] = decoded[0];
+        return 1;
     }
 
     /// <summary>The length of what has a reference's shape at the <c>&amp;</c> at <paramref name="at"/>; 0: none; -1: the text ends inside it.</summary>

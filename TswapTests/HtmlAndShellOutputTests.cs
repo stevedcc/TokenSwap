@@ -30,6 +30,7 @@ public sealed class HtmlAndShellOutputTests : IDisposable
     [InlineData("&eacute;&#128512;&#x1F600;", "\u00e9\U0001F600\U0001F600", -1)]
     [InlineData("&apos;&quot;&lt;&#0000039;", "'\"<'", -1)]
     [InlineData("&amp;lt;", "&lt;", -1)] // once
+    [InlineData("&#0;&#xD800;&#x110000;&#x;&hearts;", "&#0;&#xD800;&#x110000;&#x;\u2665", -1)]
     [InlineData("a & b &; &nosuch; &#; &#xZZ; &&amp;", "a & b &; &nosuch; &#; &#xZZ; &&", -1)]
     [InlineData("x&", "x&", 1)]
     [InlineData("x&#x1F6", "x&#x1F6", 1)]
