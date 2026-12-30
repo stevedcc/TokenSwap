@@ -204,6 +204,17 @@ public sealed class PlaintextScanTests : IDisposable
         Expect(Scan(root), "a.jsonl", 1, 0, 0, Hit(root, "a.jsonl", 1), Hit(root, "a.jsonl", 2));
     }
 
+    /// <summary>#690: what <c>redact</c> finds encoded, <c>check</c> reports.</summary>
+    [Fact]
+    public void AUrlEncodedValue_IsReported()
+    {
+        var root = NewRoot();
+        Put(root, "a.txt", "x\nGET /?k=Kv8%2Dmoth%2dRain-27&b=1\n");
+        Put(root, "b.json", "{\"u\": \"https:\\/\\/x\\/?k=Kv8%2Dmoth%2dRain-27\\u0026b=1\"}\n");
+
+        Expect(Scan(root), "url-encoded", 2, 0, 0, Hit(root, "a.txt", 2), Hit(root, "b.json", 1));
+    }
+
     [Fact]
     public void Json5_Templates_AndXml()
     {
