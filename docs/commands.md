@@ -100,6 +100,8 @@ since 0.3.3, a lone `\r`, in any mix); a value whose own breaks are mixed is fou
 Since 0.4.1 `redact` also masks a value spelled with JSON escapes or YAML's double-quoted ones (`\"`, `\n`, `\x61`,
 `\u0061`, a surrogate pair, a backslash at a line's end), and with `\'` or `\u{61}`, in any file. It decodes once: a value inside a JSON string
 inside another JSON string stays, and so does one YAML folds over lines or writes with doubled single quotes.
+It masks a URL-encoded value too (`%2F`, `+` for a space), encoded once or twice, one in `Authorization: Basic …`,
+and one with HTML entities (`&amp;`) or with its `'` quoted for a shell (`'\''`).
 
 `redact` also masks a value that looks like a credential it doesn't know (a keyword such as
 `password`, `token`, `secret` or `key`, then `:` or `=`, then 12 or more characters) as
@@ -501,7 +503,7 @@ seen state, a missing vault id in `config.json`, the seen keyring, and file mode
   (`.json`, `.jsonc`, `.json5`, `.jsonl`, `.ndjson`, `.json-seq` anywhere in the name; JSON Lines line by line). Such a
   file that doesn't parse (JSON5 syntax, templates) or is over 4 MiB is reported `unreadable`, so a Helm chart's
   templates never pass: check the rendered output, or the values files alone. `.env`, `.toml`, XML and other formats
-  are scanned as text, so their own escapes (XML's `&#97;`) aren't read.
+  are scanned as text; since 0.4.1 XML's and HTML's entities (`&#97;`) are read there.
 - A file (Linux, macOS) whose name holds U+FFFD is reported `unreadable` (`couldn't be examined`), whatever its bytes,
   because tswap can't tell it from a name that isn't valid UTF-8.
 - Git history isn't checked: a value committed once and removed later lives only in `objects`, where every committed
@@ -512,7 +514,7 @@ seen state, a missing vault id in `config.json`, the seen keyring, and file mode
 - A value whose white space differs from the file's (a one-line value wrapped over lines, a multi-line value written on
   one line) is found in YAML and JSON scalars, but elsewhere only where the file's text equals the stored value's
   white-space-stripped form exactly.
-- No URL (percent) encoding, hex or other encoding beyond the matcher's variants (base64, base64url, white space
+- Since 0.4.1 URL encoding, `Basic` credentials, HTML entities and a shell's quoted `'` are read, as `redact` does. No hex or other encoding beyond the matcher's variants (base64, base64url, white space
   stripped, NFC/NFD, line-ending forms).
 - Records fingerprinted by an older variant set are matched with the variants they have (a note says so, and the run
   can still exit 0): `sudo tswap vault reindex` adds the rest.

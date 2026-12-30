@@ -377,7 +377,10 @@ lines or indents, and its doubled single quotes; see Limits, "Escaped output" an
 | Any other vault value, current or previous, burned included, and since 0.3.3 a value a merge set aside (labelled `x:discarded`; one another secret also holds is labelled with that secret): verbatim, whitespace-stripped, base64 padded, base64url unpadded | yes¹ (a value made only of whitespace: when it arrives in one read, see below) |
 | … base64url with padding | the unpadded core¹; the `=` stay visible |
 | … JSON- or YAML-escaped (any mix of JSON's and YAML's double-quoted escapes, either hex case, surrogate pairs, YAML's escaped line breaks, `\'` and `\u{1b}`), for `run`'s own values and every fingerprinted value | yes¹ |
-| … base64 with its padding removed; wrapped base64; URL or hex encodings; escapes applied three times or more; inside a larger base64 blob | no (a later variant-set version) |
+| … URL-encoded, once or twice (`%XX` in either case, `+` for a space, any mix of encoded and plain characters), for `run`'s own values and every fingerprinted value | yes¹ (since 0.4.1) |
+| … in HTTP Basic credentials (`Authorization: Basic …`), for `run`'s own values and every fingerprinted value | yes¹ (since 0.4.1): the whole base64, the user name with it |
+| … with HTML or XML entities (`&amp;`, `&#39;`, `&#x2B;`), or with each `'` quoted for a shell (`'\''`, `'"'"'`), for `run`'s own values and every fingerprinted value | yes¹ (since 0.4.1) |
+| … base64 with its padding removed; wrapped base64; hex encodings; escapes applied three times or more; inside a larger base64 blob | no (a later variant-set version) |
 | … multi-line, through a pipe (line breaks as stored, or all written as `\n`, `\r\n` or a lone `\r`; a value whose own breaks are all one kind is found whatever the output's mix) or a PTY (`\n` printed as `\r\n`), except a value made only of whitespace (see Limits) | yes¹ |
 | Records not fully fingerprinted, or unreadable | no; warned before and after the child |
 | A secret added while the child runs | no (the matcher is built at the start) |
@@ -396,8 +399,8 @@ Limits:
   record from a single-line one by its fingerprints, and holding back every read's trailing
   whitespace for that would hold every line end. Such a value can only be stored with
   `sudo tswap add` (`ingest` trims trailing whitespace), which warns when a value ends in
-  whitespace or is only whitespace. In `run` (brief T80, #686) such a value is not found where only folding or a YAML
-  block's indentation would make it out of other white space (`a`, a line break and a tab, then `b`, read as one space):
+  whitespace or is only whitespace. In `run` (brief T80, #686) such a value is not found where only folding, a YAML
+  block's indentation or a `+` read as a space would make it out of other white space (`a`, a line break and a tab, then `b`, read as one space):
   those readings run only when the output may hold a value with other characters too.
 - **Short values are matched as whole words only** (brief T30, #314). A value version shorter than 8
   characters (UTF-16 code units, `Validation.ShortValueLength`) is masked, in every form of it (plain,
@@ -449,19 +452,34 @@ Limits:
   may begin a value: a value of several thousand characters with every one escaped twice, or, when a value holds
   hundreds of spaces or line breaks, as many folded lines with very long indentation. When a masked span covers two overlapping values, its label is
   the one whose printed spelling is longer.
+- **URL-encoded output** (since 0.4.1, #690). `run` and `redact` undo URL encoding in the output before matching, and do it
+  again where the result still holds some (a URL that is a parameter of another), also inside JSON or YAML escapes. `+` is read
+  both ways, as itself and as a space. Bytes that aren't UTF-8 (`%E9` alone) are left as they are. What stands beside a
+  short value is read decoded: `ab12` is masked in `%3Dab12%26`. Not found: URL encoding applied three times, and
+  escapes or folded lines that are themselves URL-encoded. When a prompt release falls inside the encoded character just before
+  a short value (`%`, then `3Dab12`), the value shows; inside a value's own first encoded character, the rest of the value shows.
+- **Basic credentials** (since 0.4.1, #690). `run` and `redact` decode the base64 after the word `Basic` (any case, up to eight
+  spaces or tabs between them, up to 4,096 characters of base64), also inside JSON or YAML escapes, and mask it whole when it
+  holds a value; a short value has to stand alone in the decoded text (`user:ab12`). Not found: credentials that are themselves
+  URL-encoded, and, when a prompt release falls between the start of `Basic` and their end, the credentials it cut.
+- **HTML entities and shell quoting** (since 0.4.1, #690). `run` and `redact` undo HTML's and XML's character references (HTML 4's
+  names and `&apos;`, decimal and hex numbers, up to 12 characters each) and a `'` quoted inside a shell's single quotes
+  (`'\''`, `'"'"'`), each once and by itself, also inside JSON or YAML escapes. Not found: entities applied twice
+  (`&amp;amp;`), a value that needs two of these encodings undone (URL-encoded inside HTML, with `&` in the value), backslash
+  quoting (`p\@ss\ word`, bash's `printf %q`) and `$'…'`.
 - **YAML's plain and block text** (since 0.4.1, #543). `run` also finds a value a YAML writer folded over lines (plain,
   quoted and `>` text), indented in a `|` block (a PEM key), or wrote with each `'` doubled. It reads a line break with
   indentation after it both ways: as a space (or one line break less; white space before
   it may be dropped), and as a line break; and a doubled `'` both ways too, as one and as two (what a block means by it).
   A value whose lines have indentation of their own (a config file kept as a secret) is found in a `|` block as well (#672).
   Folding and escapes in one value are found together (#671): a double-quoted value that a YAML writer folded, and JSON
-  text inside a folded or quoted one. `redact`, `check` and the broker don't read output this way. After a
+  text inside a folded or quoted one. The other way round too (#675): YAML text inside a JSON string (`kubectl get
+  configmap -o json`), once or twice escaped, where the line breaks and the indentation are escapes. `redact`, `check` and the broker don't read output this way. After a
   value that ends in a line break, the next line's indentation may be masked with it. Not found: a value folded
   with no indentation (YAML at the top level), more than 256 characters of white space in one place (line breaks, the
   white space before them and the indentation after them),
-  indentation of the value's own in a `>` block that also folds lines, or in a block whose header (`|2-`) stands on a line
-  of its own, and YAML text with folded or indented values
-  inside a JSON or double-quoted string. When a value
+  indentation of the value's own in a `>` block that also folds lines, in a block whose header (`|2-`) stands on a line
+  of its own, or in YAML text inside a JSON string. When a value
   holds white space, `run` keeps back more of indented output than of other output, as it can't tell where one ends.
 - **A secret split between stdout and stderr** is not recognised when output is redirected
   (RedactingPty's pipe runner redacts each stream on its own).

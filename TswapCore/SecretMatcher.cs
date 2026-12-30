@@ -136,7 +136,8 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
     /// each mapped back to the raw span of its first and last character. Both readings of CR CR LF, where they can differ.
     /// A short value's neighbours are the decoded ones: in <c>\nab</c> the character before <c>ab</c> is a line feed.
     /// </summary>
-    private void AddDecodedHits(string text, List<ViewHit> hits)
+    /// <param name="encodings">#690: whether what stands encoded in the decoded text is found too (<see cref="AddEncodedHits"/>).</param>
+    private void AddDecodedHits(string text, List<ViewHit> hits, bool encodings = false)
     {
         if (!EscapeView.HoldsEscape(text))
             return;
@@ -157,6 +158,67 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
                 // all the same: for a short value the escape beside it can decide whether it stands alone.
                 hits.Add(new ViewHit(hit, matched, rawStart[start], rawEnd[end - 1], (viewText, start, end - start)));
             }
+            if (encodings)
+                AddEncodedHits(viewText, rawStart, rawEnd, hits);
+        }
+    }
+
+    /// <summary>#690: the hits of <paramref name="text"/> in each encoding <c>run</c> undoes: URL, Basic credentials, HTML entities, a shell's quoted <c>'</c>.</summary>
+    private void AddEncodedHits(string text, int[]? rawStart, int[]? rawEnd, List<ViewHit> hits)
+    {
+        AddUrlHits(text, rawStart, rawEnd, hits);
+        AddBasicHits(text, rawStart, rawEnd, hits);
+        if (HtmlView.Holds(text))
+            AddOnce(static (t, v, s, e) => HtmlView.Decode(t, v, s, e, out _));
+        if (ShellQuoteView.Holds(text))
+            AddOnce(static (t, v, s, e) => ShellQuoteView.Decode(t, v, s, e, out _));
+
+        void AddOnce(ViewBuilder decode)
+        {
+            var (view, starts, ends) = (new char[text.Length], new int[text.Length], new int[text.Length]);
+            var viewText = new string(view, 0, decode(text, view, starts, ends));
+            foreach (var (hit, matched, start, end, _) in ViewHits(viewText, anyLineBreak: true))
+            {
+                var (first, last) = (starts[start], ends[end - 1]);
+                hits.Add(new ViewHit(hit, matched, rawStart?[first] ?? first, rawEnd?[last - 1] ?? last, (viewText, start, end - start)));
+            }
+        }
+    }
+
+    /// <summary>#690: HTTP Basic credentials that hold a value (<see cref="BasicCredentials"/>), each hit over the whole base64 (of several the longest wins, as anywhere).</summary>
+    private void AddBasicHits(string text, int[]? rawStart, int[]? rawEnd, List<ViewHit> hits)
+    {
+        for (var from = 0; BasicCredentials.Next(text, ref from, out var start, out var end);)
+        {
+            if (!BasicCredentials.TryDecode(text.AsSpan(start, end - start), out var credentials))
+                continue;
+            foreach (var (hit, matched, first, last, _) in ViewHits(credentials, anyLineBreak: true))
+                hits.Add(new ViewHit(hit, matched, rawStart?[start] ?? start, rawEnd?[end - 1] ?? end, (credentials, first, last - first)));
+        }
+    }
+
+    /// <summary>
+    /// #690: the hits of <paramref name="text"/> with URL encoding undone (<see cref="UrlView"/>, as <c>run</c> does) once and, where
+    /// that holds some again, twice; <c>+</c> as itself and as a space. Mapped to the raw text by <paramref name="rawStart"/> and
+    /// <paramref name="rawEnd"/> (null: <paramref name="text"/> is it).
+    /// </summary>
+    private void AddUrlHits(string text, int[]? rawStart, int[]? rawEnd, List<ViewHit> hits, bool again = false)
+    {
+        foreach (var plus in (ReadOnlySpan<bool>)[false, true])
+        {
+            if (!(plus ? text.Contains('+') : UrlView.HoldsEncoded(text)))
+                continue;
+            var view = new char[text.Length];
+            var starts = new int[text.Length];
+            var ends = new int[text.Length];
+            var n = UrlView.Decode(text, plus, view, starts, ends, out _);
+            for (var i = 0; i < n && rawStart is not null; i++)
+                (starts[i], ends[i]) = (rawStart[starts[i]], rawEnd![ends[i] - 1]);
+            var viewText = new string(view, 0, n);
+            foreach (var (hit, matched, start, end, _) in ViewHits(viewText, anyLineBreak: true))
+                hits.Add(new ViewHit(hit, matched, starts[start], ends[end - 1], (viewText, start, end - start)));
+            if (!again && !plus)
+                AddUrlHits(viewText, starts, ends, hits, again: true);
         }
     }
 
@@ -1043,14 +1105,17 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
     /// Selection for <c>redact</c>: each occurrence's raw span, replaced by its label (short values whole-token
     /// only, brief T30). Overlaps and an entry's previous taken occurrence are checked on raw positions.
     /// </summary>
-    /// <param name="decodeEscapes">#538: whether values spelled with JSON or YAML escapes are found too.</param>
+    /// <param name="decodeEscapes">#538: whether values spelled with JSON or YAML escapes are found too, and URL-encoded ones (#690).</param>
     /// <param name="wholeTokenShortValues">Brief B6 (D11): false for <see cref="RedactName"/>, which matches short values anywhere.</param>
     private SortedList<int, Span> Select(string text, bool wholeTokenShortValues = true, bool decodeEscapes = true)
     {
         SortedList<int, Span> taken = [];
         var hits = ViewHits(text, anyLineBreak: true);
         if (decodeEscapes)
-            AddDecodedHits(text, hits);
+        {
+            AddDecodedHits(text, hits, encodings: true);
+            AddEncodedHits(text, null, null, hits);
+        }
         foreach (var (entry, spans) in Entries(text, hits, wholeTokenShortValues))
         {
             var replacement = RedactProcessor.Label(entry.Token, entry.Kind);
