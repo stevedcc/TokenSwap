@@ -19,6 +19,8 @@ public class RecordDirectoryScannerTests
         using var dir = new TempDirectory();
         dir.Touch(RecordA);
         dir.Touch(RecordB);
+        if (!OperatingSystem.IsWindows())
+            dir.Touch(RecordA + "\n"); // another file: a name with a line end is no record's
 
         var result = RecordDirectoryScanner.Scan(dir.Info);
 

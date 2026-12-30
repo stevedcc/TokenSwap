@@ -519,6 +519,30 @@ public class VaultPasswordJoinTests : IDisposable
         Assert.True(exit == 0, err);
     }
 
+    /// <summary>#504 (review): the same vault id with another k is another vault, too.</summary>
+    [Fact]
+    public void AcceptOfAKeyringWithAnotherK_IntoTheFolderInUse_RefusesBeforeTheHardware()
+    {
+        _joiner.Ok("", "init", "--tpm", "--no-password", "--no-recovery");
+        var (requested, _, requestErr) = _joiner.Run("y\n", "slot", "request", "--tpm", "--no-password", RequestPath);
+        Assert.True(requested == 0, requestErr);
+        Approve();
+        var own = RecordVaultStore.ForFolder(_joiner.VaultDir!, _joiner.Config).ReadKeyring();
+        var approve = JsonNode.Parse(File.ReadAllText(ApprovePath))!.AsObject();
+        approve["VaultId"] = Convert.ToBase64String(own.VaultId);
+        approve["K"] = own.K + 1;
+        File.WriteAllText(ApprovePath, approve.ToJsonString());
+
+        List<string> calls = [];
+        (int Exit, string Out, string Err) run;
+        using (SimulatedHardwareService.ObserveCalls((b, call) => calls.Add($"{b}:{call}")))
+            run = _joiner.Run("", "slot", "accept", ApprovePath);
+
+        Assert.NotEqual(0, run.Exit);
+        Assert.Contains(TswapCli.Commands.SlotCommand.ApproveOfAnotherVaultText, run.Err);
+        Assert.Empty(calls);
+    }
+
     // Review of the crypto hardening, item 2: nothing binds the approve file's slot list. An id in it twice, or the new
     // slot's own id in it, would make a keyring the codec refuses, found only after the write: refused where the file
     // is read, before any write or config backup.

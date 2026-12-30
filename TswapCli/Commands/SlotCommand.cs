@@ -939,8 +939,9 @@ public sealed partial class SlotCommand : ICliCommand
                 "The shared folder's keyring");
         // #504: the folder this machine already uses, too; the save would refuse it only after the hardware was used and
         // the approve file's vault-password file written there.
-        else if (targetStore is not null && owner.FileExists(targetStore.KeyringFile)
-                 && !targetStore.ReadKeyring().VaultId.AsSpan().SequenceEqual(vaultId))
+        // As RequireSameVault does, the format version and k count too.
+        else if (targetStore is not null && owner.FileExists(targetStore.KeyringFile) && targetStore.ReadKeyring() is var own
+                 && (!own.VaultId.AsSpan().SequenceEqual(vaultId) || own.FormatVersion != approve.KeyringFormatVersion || own.K != approve.K))
             throw new TswapException(ApproveOfAnotherVaultText);
         var hasVaultPasswordData = false;
         var (approveVaultPassword, passwordFile) = CheckAcceptVaultPasswords(

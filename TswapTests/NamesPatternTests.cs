@@ -253,6 +253,18 @@ public sealed class NamesPatternTests : IDisposable
     }
 
     [Fact]
+    public void APatternWithALineEnd_IsRefused()
+    {
+        var m = NewMachine("names-line-end"); // no init: refused before the vault is read
+
+        var (exit, stdout, stderr) = Names(m, "k8s-*\n");
+
+        Assert.Equal(1, exit);
+        Assert.Equal("", stdout);
+        Assert.DoesNotContain("init", stderr);
+    }
+
+    [Fact]
     public void HelpShowsThePatterns()
     {
         var m = NewMachine("names-help");

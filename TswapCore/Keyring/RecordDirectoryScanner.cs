@@ -56,7 +56,7 @@ public sealed record DirectoryScanResult(
 /// </summary>
 public static class RecordDirectoryScanner
 {
-    private static readonly Regex ValidRecordFilename = new("^[0-9a-f]{64}$", RegexOptions.None, TimeSpan.FromSeconds(1));
+    private static readonly Regex ValidRecordFilename = new(@"^[0-9a-f]{64}\z", RegexOptions.None, TimeSpan.FromSeconds(1));
 
     // The shape of a Path.GetRandomFileName() name: 8 characters + '.' + 3 characters, lower-case
     // alphanumeric. Nothing in tswap writes a temp file of this shape now (DurableFileWriter.WriteAtomic
@@ -64,12 +64,12 @@ public static class RecordDirectoryScanner
     // Deliberately permissive about the character set (GetRandomFileName's alphabet is narrower):
     // it only has to stay clear of the 64-hex-no-extension record shape and of the conflict
     // patterns below.
-    private static readonly Regex TswapTempFile = new(@"^[a-z0-9]{8}\.[a-z0-9]{3}$", RegexOptions.None, TimeSpan.FromSeconds(1));
+    private static readonly Regex TswapTempFile = new(@"^[a-z0-9]{8}\.[a-z0-9]{3}\z", RegexOptions.None, TimeSpan.FromSeconds(1));
 
     // Since brief T6 every write goes through DirectoryOwnerMatcher.WriteDurable, whose in-flight
     // temp file is "<target>.<12 upper-case hex>.tmp" (DurableFileWriter.WriteAtomic is built on it
     // too). Not a record, not a conflict.
-    private static readonly Regex MatcherTempFile = new(@"^.+\.[0-9A-F]{12}\.tmp$", RegexOptions.None, TimeSpan.FromSeconds(1));
+    private static readonly Regex MatcherTempFile = new(@"^.+\.[0-9A-F]{12}\.tmp\z", RegexOptions.None, TimeSpan.FromSeconds(1));
 
     // Dropbox / Google Drive: "<name> (conflicted copy 2026-07-27)" or a bare duplicate suffix
     // "<name> (1)". Both insert a space before the parenthesised suffix.

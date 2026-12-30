@@ -580,10 +580,10 @@ public sealed partial class RunCommand : ICliCommand
     // Brief T35 (#348.1): a whole argument that is a token with one pair of braces removed, as PowerShell does to an
     // unquoted {{name}} (a script block): {name}, {name:previous}, {name:totp}, {name:discarded} (brief T60) or {@path}.
     // Never part of a longer argument.
-    [GeneratedRegex(@"^\{[a-zA-Z0-9_-]{1,64}(?::previous|:totp|:discarded)?\}$")]
+    [GeneratedRegex(@"^\{[a-zA-Z0-9_-]{1,64}(?::previous|:totp|:discarded)?\}\z")]
     private static partial Regex BracedNameRegex { get; }
 
-    [GeneratedRegex(@"^\{@[^{}]+\}$")]
+    [GeneratedRegex(@"^\{@[^{}]+\}\z")]
     private static partial Regex BracedFileRegex { get; }
 
     /// <summary>
