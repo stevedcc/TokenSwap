@@ -100,7 +100,7 @@ since 0.3.3, a lone `\r`, in any mix); a value whose own breaks are mixed is fou
 Since 0.4.1 `redact` also masks a value spelled with JSON escapes or YAML's double-quoted ones (`\"`, `\n`, `\x61`,
 `\u0061`, a surrogate pair, a backslash at a line's end), and with `\'` or `\u{61}`, in any file. It decodes once: a value inside a JSON string
 inside another JSON string stays, and so does one YAML folds over lines or writes with doubled single quotes.
-It masks a URL-encoded value too (`%2F`, `+` for a space), encoded once or twice.
+It masks a URL-encoded value too (`%2F`, `+` for a space), encoded once or twice, and one in `Authorization: Basic …`.
 
 `redact` also masks a value that looks like a credential it doesn't know (a keyword such as
 `password`, `token`, `secret` or `key`, then `:` or `=`, then 12 or more characters) as

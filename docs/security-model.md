@@ -378,6 +378,7 @@ lines or indents, and its doubled single quotes; see Limits, "Escaped output" an
 | … base64url with padding | the unpadded core¹; the `=` stay visible |
 | … JSON- or YAML-escaped (any mix of JSON's and YAML's double-quoted escapes, either hex case, surrogate pairs, YAML's escaped line breaks, `\'` and `\u{1b}`), for `run`'s own values and every fingerprinted value | yes¹ |
 | … URL-encoded, once or twice (`%XX` in either case, `+` for a space, any mix of encoded and plain characters), for `run`'s own values and every fingerprinted value | yes¹ (since 0.4.1) |
+| … in HTTP Basic credentials (`Authorization: Basic …`), for `run`'s own values and every fingerprinted value | yes¹ (since 0.4.1): the whole base64, the user name with it |
 | … base64 with its padding removed; wrapped base64; hex encodings; escapes applied three times or more; inside a larger base64 blob | no (a later variant-set version) |
 | … multi-line, through a pipe (line breaks as stored, or all written as `\n`, `\r\n` or a lone `\r`; a value whose own breaks are all one kind is found whatever the output's mix) or a PTY (`\n` printed as `\r\n`), except a value made only of whitespace (see Limits) | yes¹ |
 | Records not fully fingerprinted, or unreadable | no; warned before and after the child |
@@ -456,6 +457,10 @@ Limits:
   short value is read decoded: `ab12` is masked in `%3Dab12%26`. Not found: URL encoding applied three times, and
   escapes or folded lines that are themselves URL-encoded. When a prompt release falls inside the encoded character just before
   a short value (`%`, then `3Dab12`), the value shows; inside a value's own first encoded character, the rest of the value shows.
+- **Basic credentials** (since 0.4.1, #690). `run` and `redact` decode the base64 after the word `Basic` (any case, up to eight
+  spaces or tabs between them, up to 4,096 characters of base64), also inside JSON or YAML escapes, and mask it whole when it
+  holds a value; a short value has to stand alone in the decoded text (`user:ab12`). Not found: credentials that are themselves
+  URL-encoded, and, when a prompt release falls between the start of `Basic` and their end, the credentials it cut.
 - **YAML's plain and block text** (since 0.4.1, #543). `run` also finds a value a YAML writer folded over lines (plain,
   quoted and `>` text), indented in a `|` block (a PEM key), or wrote with each `'` doubled. It reads a line break with
   indentation after it both ways: as a space (or one line break less; white space before

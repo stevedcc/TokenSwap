@@ -114,7 +114,7 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
 
     /// <summary>#671: two for each of the <see cref="FoldSources"/> (its view, decoded once and twice), one for their other start states.</summary>
     private const int FirstFoldedEscapeOrdinal = 2 * UnpairedOrdinal, FoldSources = 4, OtherFoldedEscapeOrdinal = FirstFoldedEscapeOrdinal + 2 * FoldSources,
-        UrlOrdinal = OtherFoldedEscapeOrdinal + 1, FirstBlockOrdinal = UrlOrdinal + 1, BlockOrdinals = 16, FirstDecodedOrdinal = FirstBlockOrdinal + BlockOrdinals;
+        UrlOrdinal = OtherFoldedEscapeOrdinal + 1, BasicOrdinal = UrlOrdinal + 1, FirstBlockOrdinal = BasicOrdinal + 1, BlockOrdinals = 16, FirstDecodedOrdinal = FirstBlockOrdinal + BlockOrdinals;
     private readonly ThreadLocal<EscapeContext> _escape = new(() => new(), trackAllValues: true);
 
     private RunOutputMatcher(FingerprintStreamMatcher raw, IReadOnlyList<StreamReplacement> longForms, int maxStartStates, bool mergeHeads,
@@ -175,6 +175,7 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         FindFolded(window, matches, ref gate);
         var context = _escape.Value!;
         FindUrlEncoded(window, matches);
+        FindBasicCredentials(window, null, null, matches);
         var heads = CandidateHeads(context, window);
         // Brief T80, item 4: what a block in the window holds doesn't depend on how many blank lines stood before it (a hit that
         // begins in them isn't reported), so one head of each range is read. Item 5: a head is written out only for a window
@@ -236,6 +237,7 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
                         Report(view.AsSpan(0, n), ordinal, rawStart, rawEnd, clamp);
                         FindFoldedView(view.AsSpan(0, n), rawStart, rawEnd, clamp, hits, reported, matches);
                         FindUrlEncoded(view.AsSpan(0, n), rawStart, rawEnd, clamp, hits, reported, matches);
+                        FindBasicCredentials(view.AsSpan(0, n), rawStart, rawEnd, matches);
                     }
                     if (state.Inner == EscapeState.Start && !EscapeView.HoldsEscape(view.AsSpan(0, n)))
                     {
@@ -289,6 +291,7 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
                 Report(text.AsSpan(0, n), ordinal, start, end, record.Clamp);
                 FindFoldedView(text.AsSpan(0, n), start, end, record.Clamp, hits, reported, matches);
                 FindUrlEncoded(text.AsSpan(0, n), start, end, record.Clamp, hits, reported, matches);
+                FindBasicCredentials(text.AsSpan(0, n), start, end, matches);
                 return allInner;
             }
             finally
@@ -452,6 +455,30 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         // What is encoded twice holds no + of its own: one reading of it is enough.
         if (encoded && !again)
             FindUrlEncoded(view, plain.Start, plain.End, clamp, hits, reported, matches, again: true);
+    }
+
+    /// <summary>
+    /// #690: HTTP Basic credentials that hold a value (<see cref="BasicCredentials"/>): the whole base64 is masked, the user name with
+    /// it, labelled as the longest value in it. <paramref name="rawStart"/> and <paramref name="rawEnd"/> map
+    /// <paramref name="text"/> to the raw text (null: it is the raw text).
+    /// </summary>
+    private void FindBasicCredentials(ReadOnlySpan<char> text, int[]? rawStart, int[]? rawEnd, ICollection<StreamMatch> matches)
+    {
+        List<StreamMatch>? hits = null;
+        for (var from = 0; BasicCredentials.Next(text, ref from, out var start, out var end);)
+        {
+            if (!BasicCredentials.TryDecode(text[start..end], out var credentials))
+                continue;
+            (hits ??= []).Clear();
+            _copy.FindMatches(credentials, hits, BasicOrdinal);
+            _forms.FindMatches(credentials, hits);
+            var (first, last) = rawStart is null ? (start, end) : (rawStart[start], rawEnd![end - 1]);
+            if (hits.Count == 0 || first < 0 || last <= first)
+                continue;
+            if (last - first > MaxMatchLength)
+                throw new InvalidOperationException(BreakRunMessage);
+            matches.Add(new StreamMatch(first, last - first, hits.MaxBy(h => h.Length).Replacement));
+        }
     }
 
     /// <summary>#690: where a value that is URL-encoded may have begun that <paramref name="text"/> doesn't hold whole, as an index into it.</summary>
@@ -690,7 +717,7 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
     public int PendingFrom(ReadOnlySpan<char> window)
     {
         var rawPending = _raw.PendingFrom(window);
-        var pending = Math.Min(Math.Min(rawPending, FoldedPendingFrom(window)), UrlEncodedPendingFrom(window));
+        var pending = Math.Min(Math.Min(rawPending, FoldedPendingFrom(window)), Math.Min(UrlEncodedPendingFrom(window), BasicCredentials.PendingFrom(window)));
         var context = _escape.Value!;
         var known = context.Has && window.SequenceEqual(context.Text);
         if (!known)
@@ -735,6 +762,7 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
                 if (MayFoldDecoded(view.AsSpan(0, m), rawStart, rawEnd))
                     q = Math.Min(q, FoldedPendingFrom(view.AsSpan(0, m), decoded: true)); // #675
                 q = Math.Min(q, UrlEncodedPendingFrom(view.AsSpan(0, m))); // #690
+                q = Math.Min(q, BasicCredentials.PendingFrom(view.AsSpan(0, m)));
                 if (state.Inner != EscapeState.Start || EscapeView.HoldsEscape(view.AsSpan(0, m)))
                 {
                     if (!known && !innerMerge && MayMerge(view.AsSpan(0, m), state.Inner))
@@ -1304,6 +1332,7 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
                 if (MayFoldDecoded(text.AsSpan(0, m), raw.Start, raw.End))
                     q = Math.Min(q, FoldedPendingFrom(text.AsSpan(0, m), decoded: true));
                 q = Math.Min(q, UrlEncodedPendingFrom(text.AsSpan(0, m)));
+                q = Math.Min(q, BasicCredentials.PendingFrom(text.AsSpan(0, m)));
             }
             return q >= m ? incompleteFrom : Math.Max(start[q], 0);
         }

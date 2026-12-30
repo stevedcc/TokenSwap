@@ -136,7 +136,7 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
     /// each mapped back to the raw span of its first and last character. Both readings of CR CR LF, where they can differ.
     /// A short value's neighbours are the decoded ones: in <c>\nab</c> the character before <c>ab</c> is a line feed.
     /// </summary>
-    /// <param name="urlEncoded">#690: whether the decoded text is read with URL encoding undone too (<see cref="AddUrlHits"/>).</param>
+    /// <param name="urlEncoded">#690: whether the decoded text is read with URL encoding undone, and for Basic credentials, too.</param>
     private void AddDecodedHits(string text, List<ViewHit> hits, bool urlEncoded = false)
     {
         if (!EscapeView.HoldsEscape(text))
@@ -159,7 +159,22 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
                 hits.Add(new ViewHit(hit, matched, rawStart[start], rawEnd[end - 1], (viewText, start, end - start)));
             }
             if (urlEncoded)
+            {
                 AddUrlHits(viewText, rawStart, rawEnd, hits);
+                AddBasicHits(viewText, rawStart, rawEnd, hits);
+            }
+        }
+    }
+
+    /// <summary>#690: HTTP Basic credentials that hold a value (<see cref="BasicCredentials"/>), each hit over the whole base64 (of several the longest wins, as anywhere).</summary>
+    private void AddBasicHits(string text, int[]? rawStart, int[]? rawEnd, List<ViewHit> hits)
+    {
+        for (var from = 0; BasicCredentials.Next(text, ref from, out var start, out var end);)
+        {
+            if (!BasicCredentials.TryDecode(text.AsSpan(start, end - start), out var credentials))
+                continue;
+            foreach (var (hit, matched, first, last, _) in ViewHits(credentials, anyLineBreak: true))
+                hits.Add(new ViewHit(hit, matched, rawStart?[start] ?? start, rawEnd?[end - 1] ?? end, (credentials, first, last - first)));
         }
     }
 
@@ -1081,6 +1096,7 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
         {
             AddDecodedHits(text, hits, urlEncoded: true);
             AddUrlHits(text, null, null, hits);
+            AddBasicHits(text, null, null, hits);
         }
         foreach (var (entry, spans) in Entries(text, hits, wholeTokenShortValues))
         {
