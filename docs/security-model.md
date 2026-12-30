@@ -492,6 +492,11 @@ Limits:
   already show, and nothing about a guess's prefix.
 - **A guessing oracle, as `redact` already is:** a child can test a guess against every vault value
   by printing it and watching for a label; the labels show secret names, which `names` lists anyway.
+- **Timing tells whether a guessed value has white space** (since 0.4.1, #686). `run` reads indented or folded output
+  in more ways, which takes longer, when that output without its spaces, tabs and line breaks holds a stored value
+  without its own. So a child that already knows a value's text without its white space can print it with other white
+  space, time that, and learn that the stored value has white space, which masking alone doesn't say. The text without
+  white space it can confirm anyway: that is a stored form, and is masked.
 - **A redaction failure fails closed:** the held text and the rest of the output (of that stream, when
   output is redirected and stdout and stderr are redacted on their own) are discarded, a
   marker `[output truncated: redaction failed]` is written, and `run` ends with an error whose text

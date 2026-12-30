@@ -246,7 +246,7 @@ public sealed class RunOutputMatcherEquivalenceTests(ITestOutputHelper output)
     /// <summary>A value: words, with white space between or around them or none, <c>'</c> and <c>''</c>, one line or several; never of white space only.</summary>
     private static string Value(Random rng)
     {
-        var value = rng.Next(14) switch
+        var value = rng.Next(15) switch
         {
             0 => RandomString(rng, rng.Next(4, 24), Word + "-_.!@#%"),
             1 => Words(rng, rng.Next(2, 5), " "),
@@ -261,6 +261,7 @@ public sealed class RunOutputMatcherEquivalenceTests(ITestOutputHelper output)
             10 => "it's " + Words(rng, 1, "") + "\n" + Words(rng, 1, ""),
             11 => "café " + Words(rng, 1, ""),
             12 => MultiLine(rng, rng.Next(120, 500)),
+            13 => Words(rng, 1, "") + "''" + Words(rng, 1, ""),
             _ => Words(rng, rng.Next(2, 4), new[] { " ", "  ", "\t", " \n" }[rng.Next(4)]),
         };
         return value.AsSpan().ContainsAnyExcept(" \t\r\n") ? value : value + "x";

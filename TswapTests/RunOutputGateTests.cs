@@ -136,6 +136,7 @@ public sealed class RunOutputGateTests : IDisposable
         var yaml = YamlText(rng)[..2000] + "k: |\n  " + values[^1].Replace("\n", "\n  ") + "\n";
         Assert.Throws<InvalidOperationException>(() => Window(matcher, yaml));
         Assert.True(thrown);
+        Assert.Equal(1, matcher.GateAsked);
         matcher.AfterGateOpened = null;
         AssertZero(stripped(), prefix(), "after the throw");
     }

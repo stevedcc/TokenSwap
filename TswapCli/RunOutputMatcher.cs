@@ -998,37 +998,39 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         BlockView.Lines(text, lines);
         BlockView.Indentations(text, lines, indents);
         using var pooled = new PooledView(text.Length);
-        foreach (var indent in indents)
+        try
         {
-            BlockView.Groups(text, lines, indent, groups);
-            foreach (var group in groups)
+            foreach (var indent in indents)
             {
-                var view = pooled.Text.AsSpan(0, BlockView.Decode(text, lines, group, indent, pooled.Text, pooled.Start, pooled.End));
-                hits.Clear();
-                _copy.FindMatches(view, hits, FirstBlockOrdinal + indent % BlockOrdinals);
-                _forms.FindMatches(view, hits);
-                foreach (var hit in hits)
+                BlockView.Groups(text, lines, indent, groups);
+                foreach (var group in groups)
                 {
-                    if (hit.Length < 1 || hit.Start < 0 || hit.Start + hit.Length > view.Length)
-                        continue;
-                    var (start, end) = (pooled.Start[hit.Start] - head.Length, pooled.End[hit.Start + hit.Length - 1] - head.Length);
-                    if (start < 0 || window[start..end].SequenceEqual(view.Slice(hit.Start, hit.Length)))
-                        continue; // begun before the window, or written as it is: the raw matcher's
-                    if (end - start > MaxMatchLength)
-                        throw new InvalidOperationException(BreakRunMessage);
-                    matches.Add(new StreamMatch(start, end - start, hit.Replacement));
+                    var view = pooled.Text.AsSpan(0, BlockView.Decode(text, lines, group, indent, pooled.Text, pooled.Start, pooled.End));
+                    hits.Clear();
+                    _copy.FindMatches(view, hits, FirstBlockOrdinal + indent % BlockOrdinals);
+                    _forms.FindMatches(view, hits);
+                    foreach (var hit in hits)
+                    {
+                        if (hit.Length < 1 || hit.Start < 0 || hit.Start + hit.Length > view.Length)
+                            continue;
+                        var (start, end) = (pooled.Start[hit.Start] - head.Length, pooled.End[hit.Start + hit.Length - 1] - head.Length);
+                        if (start < 0 || window[start..end].SequenceEqual(view.Slice(hit.Start, hit.Length)))
+                            continue; // begun before the window, or written as it is: the raw matcher's
+                        if (end - start > MaxMatchLength)
+                            throw new InvalidOperationException(BreakRunMessage);
+                        matches.Add(new StreamMatch(start, end - start, hit.Replacement));
+                    }
                 }
             }
         }
-        hits.Clear();
+        finally
+        {
+            hits.Clear();
+        }
     }
 
     /// <summary>
-    /// #672: where such a value may have begun that <paramref name="window"/> doesn't hold whole. While every line of it so far
-    /// is indented alike, <see cref="FoldedPendingFrom"/> holds it.
-    /// </summary>
-    /// <summary>
-    /// Brief T80, item 4: <see cref="BlocksPendingFrom(string, ReadOnlySpan{char})"/> for every head of <paramref name="range"/>. The
+    /// Brief T80, item 4: <see cref="BlocksPendingFrom(ReadOnlySpan{char}, ReadOnlySpan{char})"/> for every head of <paramref name="range"/>. The
     /// count decides one thing there: whether the white space at the end of the head and the window is a run within
     /// <see cref="FoldView.RunLimit"/> (<see cref="FoldView.TrailingRun"/>). The range is split where that changes, and one head of
     /// each part is read.
@@ -1065,6 +1067,10 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         }
     }
 
+    /// <summary>
+    /// #672: where such a value may have begun that <paramref name="window"/> doesn't hold whole. While every line of it so far
+    /// is indented alike, <see cref="FoldedPendingFrom"/> holds it.
+    /// </summary>
     internal int BlocksPendingFrom(ReadOnlySpan<char> head, ReadOnlySpan<char> window)
     {
         var pending = window.Length;
@@ -1410,7 +1416,10 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
             _strippedLength = 0;
         }
 
-        /// <summary>The head of <paramref name="count"/> of <paramref name="range"/>, valid until the next call.</summary>
+        /// <summary>
+        /// The head of <paramref name="count"/> of <paramref name="range"/>, valid until the next call. A longer head's end stays in
+        /// the buffer until <see cref="Clear"/>: a head holds a line's shape only, nothing of its text (<see cref="_seen"/>).
+        /// </summary>
         public ReadOnlySpan<char> At(HeadRange range, int count) => range.At(count, ref _at);
 
         /// <summary>The head of <paramref name="count"/> of <paramref name="range"/> followed by <paramref name="text"/>, as a range of one count.</summary>
@@ -1464,6 +1473,7 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
             _text.AsSpan(0, _length).Clear();
             _length = 0;
             Array.Clear(_at);
+            _seen.Clear();
             _head.Clear();
             ClearStripped();
             Array.Clear(GatePrefix);

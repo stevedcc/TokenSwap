@@ -87,6 +87,7 @@ public sealed class BlockHeadsTests(ITestOutputHelper output) : IDisposable
     /// <summary>
     /// The same in an optimised build (opt-in, <c>TSWAP_PERF=1</c>): less than 20 ms per chunk, measured after one pass of the same
     /// text (the tiered compiler has the code optimised by then, as in a long run; the first pass is mostly the compiler's).
+    /// The bound is for a machine that does nothing else: one with a load of 11 took 21 ms.
     /// </summary>
     [OptInPerfFact]
     [Trait("Category", "Perf")]
