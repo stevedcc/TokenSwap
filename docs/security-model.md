@@ -379,6 +379,7 @@ lines or indents, and its doubled single quotes; see Limits, "Escaped output" an
 | … JSON- or YAML-escaped (any mix of JSON's and YAML's double-quoted escapes, either hex case, surrogate pairs, YAML's escaped line breaks, `\'` and `\u{1b}`), for `run`'s own values and every fingerprinted value | yes¹ |
 | … URL-encoded, once or twice (`%XX` in either case, `+` for a space, any mix of encoded and plain characters), for `run`'s own values and every fingerprinted value | yes¹ (since 0.4.1) |
 | … in HTTP Basic credentials (`Authorization: Basic …`), for `run`'s own values and every fingerprinted value | yes¹ (since 0.4.1): the whole base64, the user name with it |
+| … with HTML or XML entities (`&amp;`, `&#39;`, `&#x2B;`), or with each `'` quoted for a shell (`'\''`, `'"'"'`), for `run`'s own values and every fingerprinted value | yes¹ (since 0.4.1) |
 | … base64 with its padding removed; wrapped base64; hex encodings; escapes applied three times or more; inside a larger base64 blob | no (a later variant-set version) |
 | … multi-line, through a pipe (line breaks as stored, or all written as `\n`, `\r\n` or a lone `\r`; a value whose own breaks are all one kind is found whatever the output's mix) or a PTY (`\n` printed as `\r\n`), except a value made only of whitespace (see Limits) | yes¹ |
 | Records not fully fingerprinted, or unreadable | no; warned before and after the child |
@@ -461,6 +462,11 @@ Limits:
   spaces or tabs between them, up to 4,096 characters of base64), also inside JSON or YAML escapes, and mask it whole when it
   holds a value; a short value has to stand alone in the decoded text (`user:ab12`). Not found: credentials that are themselves
   URL-encoded, and, when a prompt release falls between the start of `Basic` and their end, the credentials it cut.
+- **HTML entities and shell quoting** (since 0.4.1, #690). `run` and `redact` undo HTML's and XML's character references (HTML 4's
+  names and `&apos;`, decimal and hex numbers, up to 12 characters each) and a `'` quoted inside a shell's single quotes
+  (`'\''`, `'"'"'`), each once and by itself, also inside JSON or YAML escapes. Not found: entities applied twice
+  (`&amp;amp;`), a value that needs two of these encodings undone (URL-encoded inside HTML, with `&` in the value), backslash
+  quoting (`p\@ss\ word`, bash's `printf %q`) and `$'…'`.
 - **YAML's plain and block text** (since 0.4.1, #543). `run` also finds a value a YAML writer folded over lines (plain,
   quoted and `>` text), indented in a `|` block (a PEM key), or wrote with each `'` doubled. It reads a line break with
   indentation after it both ways: as a space (or one line break less; white space before
