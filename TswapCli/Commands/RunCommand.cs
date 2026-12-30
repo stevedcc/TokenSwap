@@ -292,11 +292,18 @@ public sealed partial class RunCommand : ICliCommand
 
                 // #559 (review): the check for pipes ran on the command as written, before a value could name a batch file.
                 if (Validation.HasPipeToABatchFile(commandArgs, argv))
+                {
+                    // A filled copy keeps its file's ending, so {{@deploy.cmd}} names a batch file with no secret's value in it.
+                    if (Validation.HasPipeToABatchFile(commandArgs, Validation.SubstituteAllTokensInArgs(commandArgs, new Dictionary<string, string>(), filePaths)))
+                        throw new TswapException(
+                            "The filled copy of a {{@file}} is a batch file in a command with a '|' in an argument: cmd.exe would read it as a pipe. " +
+                            "Leave the '|' out, or put it in the batch file.");
                     throw new TswapException(
                         $"After substitution, {NameCulprit(commandArgs, secretValues, filePaths, a => Validation.HasPipeToABatchFile(commandArgs, a), "names", "together name")} " +
                         "a batch file or cmd in a command with a '|' in an argument: cmd.exe would read it as a pipe. " +
                         "The refusal doesn't repeat the name, which came from a secret's value.\n" +
                         ViewSecretLine(windows));
+                }
 
                 // Brief T47: batch files re-parse arguments. cmd.exe parses a batch file's command line by its own
                 // rules, so on Windows no substituted value or filled copy's path holding a character it interprets
