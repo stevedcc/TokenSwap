@@ -489,7 +489,7 @@ public sealed partial class SlotCommand : ICliCommand
 
     /// <summary>#504: <c>slot accept</c>'s refusal of an approve file of another vault than the folder this machine uses.</summary>
     internal const string ApproveOfAnotherVaultText =
-        "This approve file is for another vault than the vault folder this machine uses. Nothing was changed. To join " +
+        "This approve file is for another vault than the vault folder this machine uses (its vault id, keyring version or k differs). Nothing was changed. To join " +
         "that vault, name its folder with --vault-dir; to add this machine to the vault it uses, have its request approved on " +
         "a machine that uses the same one.";
 

@@ -509,8 +509,8 @@ public class VaultPasswordJoinTests : IDisposable
             run = _joiner.Run("", "slot", "accept", ApprovePath);
 
         Assert.NotEqual(0, run.Exit);
-        Assert.Contains(TswapCli.Commands.SlotCommand.ApproveOfAnotherVaultText, run.Err);
         Assert.Empty(calls);
+        Assert.Contains(TswapCli.Commands.SlotCommand.ApproveOfAnotherVaultText, run.Err);
         Assert.Equal(configBefore, _joiner.ConfigText);
         Assert.Equal(keyringBefore, File.ReadAllBytes(Path.Combine(ownFolder, RecordVaultStore.KeyringFileName)));
         Assert.False(File.Exists(PasswordVaultTestSupport.VaultPasswordPath(_joiner)));
@@ -519,9 +519,11 @@ public class VaultPasswordJoinTests : IDisposable
         Assert.True(exit == 0, err);
     }
 
-    /// <summary>#504 (review): the same vault id with another k is another vault, too.</summary>
-    [Fact]
-    public void AcceptOfAKeyringWithAnotherK_IntoTheFolderInUse_RefusesBeforeTheHardware()
+    /// <summary>#504 (review): the same vault id with another k or keyring version is another vault, too.</summary>
+    [Theory]
+    [InlineData("K")]
+    [InlineData("KeyringFormatVersion")]
+    public void AcceptOfAKeyringWithAnotherKOrVersion_IntoTheFolderInUse_RefusesBeforeTheHardware_AndWritesNothing(string field)
     {
         _joiner.Ok("", "init", "--tpm", "--no-password", "--no-recovery");
         var (requested, _, requestErr) = _joiner.Run("y\n", "slot", "request", "--tpm", "--no-password", RequestPath);
@@ -530,8 +532,20 @@ public class VaultPasswordJoinTests : IDisposable
         var own = RecordVaultStore.ForFolder(_joiner.VaultDir!, _joiner.Config).ReadKeyring();
         var approve = JsonNode.Parse(File.ReadAllText(ApprovePath))!.AsObject();
         approve["VaultId"] = Convert.ToBase64String(own.VaultId);
-        approve["K"] = own.K + 1;
+        // Another vault's vault-password file would be refused first, by an older check.
+        approve.Remove("VaultPassword");
+        if (field == "K")
+            approve["K"] = own.K + 1;
+        else // this machine's keyring is the older one: an approve file of that version can't carry the TPM slot's blob
+            File.WriteAllBytes(Path.Combine(_joiner.VaultDir!, RecordVaultStore.KeyringFileName), KeyringCodec.Encode(own with
+            {
+                FormatVersion = KeyringFormat.KeyringFormatVersionWithoutHwBlob,
+                Slots = [.. own.Slots.Select(s => s with { HwBlob = null })],
+            }));
         File.WriteAllText(ApprovePath, approve.ToJsonString());
+        var configBefore = _joiner.ConfigText;
+        var keyringPath = Path.Combine(_joiner.VaultDir!, RecordVaultStore.KeyringFileName);
+        var keyringBefore = File.ReadAllBytes(keyringPath);
 
         List<string> calls = [];
         (int Exit, string Out, string Err) run;
@@ -539,8 +553,10 @@ public class VaultPasswordJoinTests : IDisposable
             run = _joiner.Run("", "slot", "accept", ApprovePath);
 
         Assert.NotEqual(0, run.Exit);
-        Assert.Contains(TswapCli.Commands.SlotCommand.ApproveOfAnotherVaultText, run.Err);
         Assert.Empty(calls);
+        Assert.Contains(TswapCli.Commands.SlotCommand.ApproveOfAnotherVaultText, run.Err);
+        Assert.Equal(configBefore, _joiner.ConfigText);
+        Assert.Equal(keyringBefore, File.ReadAllBytes(keyringPath));
     }
 
     // Review of the crypto hardening, item 2: nothing binds the approve file's slot list. An id in it twice, or the new

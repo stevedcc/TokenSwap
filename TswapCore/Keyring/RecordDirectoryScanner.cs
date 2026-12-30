@@ -74,18 +74,18 @@ public static class RecordDirectoryScanner
     // Dropbox / Google Drive: "<name> (conflicted copy 2026-07-27)" or a bare duplicate suffix
     // "<name> (1)". Both insert a space before the parenthesised suffix.
     private static readonly Regex DropboxGoogleDriveConflictedCopy =
-        new(@"^(?<base>[0-9a-f]{64}) \(conflicted copy[^)]*\)$", RegexOptions.None, TimeSpan.FromSeconds(1));
+        new(@"^(?<base>[0-9a-f]{64}) \(conflicted copy[^)]*\)\z", RegexOptions.None, TimeSpan.FromSeconds(1));
     private static readonly Regex DropboxGoogleDriveNumbered =
-        new(@"^(?<base>[0-9a-f]{64}) \(\d+\)$", RegexOptions.None, TimeSpan.FromSeconds(1));
+        new(@"^(?<base>[0-9a-f]{64}) \(\d+\)\z", RegexOptions.None, TimeSpan.FromSeconds(1));
 
     // OneDrive: "<name>-DESKTOP-ABC123" -- appends "-<machine name>" directly, no separating
     // extension dot (our records have no extension for OneDrive to preserve).
     private static readonly Regex OneDriveConflict =
-        new(@"^(?<base>[0-9a-f]{64})-[A-Za-z0-9][A-Za-z0-9-]*$", RegexOptions.None, TimeSpan.FromSeconds(1));
+        new(@"^(?<base>[0-9a-f]{64})-[A-Za-z0-9][A-Za-z0-9-]*\z", RegexOptions.None, TimeSpan.FromSeconds(1));
 
     // Syncthing: "<name>.sync-conflict-20260727-120000-XXXXXX".
     private static readonly Regex SyncthingConflict =
-        new(@"^(?<base>[0-9a-f]{64})\.sync-conflict-\d{8}-\d{6}-[A-Za-z0-9]+$", RegexOptions.None, TimeSpan.FromSeconds(1));
+        new(@"^(?<base>[0-9a-f]{64})\.sync-conflict-\d{8}-\d{6}-[A-Za-z0-9]+\z", RegexOptions.None, TimeSpan.FromSeconds(1));
 
     // Known sync-tool artefacts that are never records and never conflicts -- silently ignored.
     // Matched by exact name or prefix; see the parent issue's artefact table.
@@ -191,10 +191,10 @@ public static class RecordDirectoryScanner
         var escaped = Regex.Escape(baseName);
         var patterns = new (Regex Pattern, SyncConflictTool Tool)[]
         {
-            (new Regex($@"^{escaped} \(conflicted copy[^)]*\)$", RegexOptions.None, TimeSpan.FromSeconds(1)), SyncConflictTool.DropboxOrGoogleDrive),
-            (new Regex($@"^{escaped} \(\d+\)$", RegexOptions.None, TimeSpan.FromSeconds(1)), SyncConflictTool.DropboxOrGoogleDrive),
-            (new Regex($@"^{escaped}\.sync-conflict-\d{{8}}-\d{{6}}-[A-Za-z0-9]+$", RegexOptions.None, TimeSpan.FromSeconds(1)), SyncConflictTool.Syncthing),
-            (new Regex($@"^{escaped}-[A-Za-z0-9][A-Za-z0-9-]*$", RegexOptions.None, TimeSpan.FromSeconds(1)), SyncConflictTool.OneDrive),
+            (new Regex($@"^{escaped} \(conflicted copy[^)]*\)\z", RegexOptions.None, TimeSpan.FromSeconds(1)), SyncConflictTool.DropboxOrGoogleDrive),
+            (new Regex($@"^{escaped} \(\d+\)\z", RegexOptions.None, TimeSpan.FromSeconds(1)), SyncConflictTool.DropboxOrGoogleDrive),
+            (new Regex($@"^{escaped}\.sync-conflict-\d{{8}}-\d{{6}}-[A-Za-z0-9]+\z", RegexOptions.None, TimeSpan.FromSeconds(1)), SyncConflictTool.Syncthing),
+            (new Regex($@"^{escaped}-[A-Za-z0-9][A-Za-z0-9-]*\z", RegexOptions.None, TimeSpan.FromSeconds(1)), SyncConflictTool.OneDrive),
         };
         List<ConflictWarning> found = [];
         if (!directory.Exists)

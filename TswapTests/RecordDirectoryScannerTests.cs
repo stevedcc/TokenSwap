@@ -28,6 +28,19 @@ public class RecordDirectoryScannerTests
         Assert.Empty(result.Conflicts);
     }
 
+    /// <summary>A name with a line end is neither a record's nor a conflict copy's.</summary>
+    [UnixFact]
+    public void Scan_AConflictLikeNameWithALineEnd_IsNoConflict()
+    {
+        using var dir = new TempDirectory();
+        foreach (var name in new[] { RecordA, "keyring" })
+            foreach (var suffix in new[] { " (1)", " (conflicted copy 2026-07-27)", "-DESKTOP-ABC123", ".sync-conflict-20260727-120000-ABCDEFG" })
+                dir.Touch(name + suffix + "\n");
+
+        Assert.Empty(RecordDirectoryScanner.Scan(dir.Info).Conflicts);
+        Assert.Empty(RecordDirectoryScanner.FindConflictCopies(dir.Info, "keyring"));
+    }
+
     [Theory]
     [InlineData(".DS_Store")]
     [InlineData("._AppleDouble")]

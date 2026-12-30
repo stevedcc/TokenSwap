@@ -651,7 +651,6 @@ public sealed partial class RunCommand : ICliCommand
         {
             return null;
         }
-        // A3: the regexes' '$' also matches before a final newline.
         return !text.Contains('\n') && (BracedNameRegex.IsMatch(text) || BracedFileRegex.IsMatch(text)) ? text : null;
     }
 

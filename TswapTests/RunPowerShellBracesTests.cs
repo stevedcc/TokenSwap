@@ -142,7 +142,7 @@ public sealed class RunPowerShellBracesTests : IDisposable
     public void BracedTokens_DistinctInArgumentOrder()
     {
         Assert.Equal(["{b}", "{@f.yaml}", "{a:previous}"],
-            RunCommand.BracedTokens(["x", "{b}", "{@f.yaml}", "{b}", "{a:previous}", "{a:other}", "{@}", "{@a{b}"]));
+            RunCommand.BracedTokens(["x", "{b}", "{@f.yaml}", "{b}", "{a:previous}", "{a:other}", "{@}", "{@a{b}", "{c}\n", "{@g}\n"]));
     }
 
     // ── the agent prompt ─────────────────────────────────────────────────────────────────
