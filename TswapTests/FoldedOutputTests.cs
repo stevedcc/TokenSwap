@@ -223,6 +223,112 @@ public sealed class FoldedOutputTests : IDisposable
                 }
     }
 
+    /// <summary>
+    /// #675: YAML as text in a JSON string (<c>kubectl get configmap -o json</c>): each of <see cref="Spellings"/>, and more, with its line
+    /// breaks and indentation escaped once, and twice (that JSON in a JSON string).
+    /// </summary>
+    public static TheoryData<string, string, string, string> YamlInJson()
+    {
+        const string PemYaml = "tls:\n  key: |\n    -----BEGIN KEY-----\n    MIIBOgIBAAJB\n    AKj34GkxFhD9\n    -----END KEY-----\nz: 1\n",
+            PemLeft = "tls:\n  key: |\n    [REDACTED: v]z: 1\n";
+        var data = new TheoryData<string, string, string, string>();
+        List<(string Name, string Value, string Yaml, string Left)> rows =
+        [
+            .. Spellings.Select(r => ((string)r[0], (string)r[1], (string)r[2], (string)r[3])),
+            ("a key", Pem, PemYaml, PemLeft),
+            ("a tab as indentation after a line break of the value", Lines, "k:\n\tline-one-Kv8\n\tline-two-Rain\nz: 1\n", "k:\n\t[REDACTED: v]\nz: 1\n"),
+        ];
+        foreach (var (name, value, yaml, left) in rows)
+            foreach (var level in new[] { 1, 2 })
+                data.Add($"{name}, level {level}", value, "{\n    \"app\": \"" + Escaped(yaml, level) + "\"\n}\n", "{\n    \"app\": \"" + Escaped(left, level) + "\"\n}\n");
+        data.Add(".NET's JSON, a doubled quote as \\u0027\\u0027", Quote, "{\"app\": \"k: \\u0027it\\u0027\\u0027s: a pass-word\\u0027\\n\"}\n",
+            "{\"app\": \"k: \\u0027[REDACTED: v]\\u0027\\n\"}\n");
+        data.Add("CR LF escaped", Lines, "{\"app\": \"k: |-\\r\\n    line-one-Kv8\\r\\n    line-two-Rain\\r\\nz: 1\"}\n", "{\"app\": \"k: |-\\r\\n    [REDACTED: v]\\r\\nz: 1\"}\n");
+        return data;
+    }
+
+    private static string Escaped(string text, int times)
+    {
+        for (; times > 0; times--)
+            text = text.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n").Replace("\t", "\\t");
+        return text;
+    }
+
+    [Theory]
+    [MemberData(nameof(YamlInJson))]
+    public void YamlInAJsonString_IsMasked_WhereverTheReadsCutIt(string name, string value, string printed, string expected)
+    {
+        foreach (var own in new[] { true, false })
+        {
+            foreach (var ending in new[] { "\n", "\r\n" })
+            {
+                var (text, want) = (printed.Replace("\n", ending), expected.Replace("\n", ending));
+                Assert.True(want == Through(value, own, [text]), $"{name}, own {own}: not masked whole: {Through(value, own, [text])}");
+                foreach (var size in new[] { 1, 2, 3, 5, 7, 11, 17, 31 })
+                    Assert.True(want == Through(value, own, text.Chunk(size).Select(c => new string(c))), $"{name}, own {own}: not masked in chunks of {size}");
+                for (var cut = 1; cut < text.Length; cut++)
+                    Assert.True(want == Through(value, own, [text[..cut], text[cut..]]), $"{name}, own {own}: not masked when cut at {cut}");
+            }
+        }
+    }
+
+    /// <summary>#675: a prompt before the value makes the relay print what it holds; the value after it is still masked.</summary>
+    [Theory]
+    [MemberData(nameof(YamlInJson))]
+    public void YamlInAJsonString_IsMasked_AfterARelease(string name, string value, string printed, string expected)
+    {
+        foreach (var own in new[] { true, false })
+            for (var cut = 1; cut <= expected.IndexOf('['); cut++)
+            {
+                using var matcher = Matcher(value, own, out var forms);
+                var redactor = new StreamRedactor(forms, [matcher]);
+                var output = redactor.ProcessChunk(printed[..cut]) + redactor.Release() + redactor.ProcessChunk(printed[cut..]) + redactor.Flush();
+                Assert.True(expected == output, $"{name}, own {own}: not masked when released at {cut}: {output}");
+            }
+    }
+
+    /// <summary>
+    /// #675: a key of a real one's length with other output around it, so that no window holds all of it: read in chunks of any
+    /// size, it is masked, for a fingerprinted value from the fingerprints alone.
+    /// </summary>
+    [Fact]
+    public void YamlInAJsonString_LongKey_IsMasked_InEveryChunkSize()
+    {
+        var lines = Enumerable.Range(0, 25).Select(i => Convert.ToBase64String(SHA512.HashData([(byte)i]))[..64]);
+        var key = "-----BEGIN PRIVATE KEY-----\n" + string.Join('\n', lines) + "\n-----END PRIVATE KEY-----\n";
+        var other = string.Concat(Enumerable.Range(0, 30).Select(i => $"  item{i}:\n    - \"a {i}\"\n    - b\n"));
+        foreach (var level in new[] { 1, 2 })
+        {
+            var text = "{\"app\": \"" + Escaped(other + "  key: |\n      " + key.TrimEnd('\n').Replace("\n", "\n      ") + "\n" + other, level) + "\"}\n";
+            var want = "{\"app\": \"" + Escaped(other + "  key: |\n      ", level);
+            foreach (var own in new[] { true, false })
+                for (var size = 1; size < text.Length; size = size * 3 / 2 + 1)
+                {
+                    var output = Through(key, own, text.Chunk(size).Select(c => new string(c)));
+                    Assert.True(output.StartsWith(want + "[REDACTED: v]", StringComparison.Ordinal) && output.EndsWith("item29:" + Escaped("\n    - \"a 29\"\n    - b\n", level) + "\"}\n", StringComparison.Ordinal)
+                        && output.Length < text.Length - key.Length, $"own {own}, level {level}: not masked in chunks of {size}");
+                }
+        }
+    }
+
+    /// <summary>#675: such text that isn't the value is printed as it came, one that begins like it included.</summary>
+    [Fact]
+    public void YamlInAJsonString_OtherText_IsUnchanged()
+    {
+        foreach (var text in new[]
+                 {
+                     """{"app": "tls:\n  key: |\n    -----BEGIN KEY-----\n    MIIC\n    -----END KEY-----\nz: 1\n"}""",
+                     """{"app": "k: 'line-one-Kv8\n\n  line-two-Raix'\nq: \u0027it\u0027\u0027s: a pass-worx\u0027"}""",
+                 })
+            foreach (var own in new[] { true, false })
+                foreach (var value in new[] { Pem, Lines, Quote })
+                {
+                    for (var cut = 1; cut < text.Length; cut++)
+                        Assert.Equal(text, Through(value, own, [text[..cut], text[cut..]]));
+                    Assert.Equal(text, Through(value, own, text.Select(c => c.ToString())));
+                }
+    }
+
     /// <summary>#672: a value with indentation of its own in a block, as Psych, PyYAML and go-yaml print it.</summary>
     public static TheoryData<string, string, string, string> OwnIndentation => new()
     {
